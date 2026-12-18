@@ -229,6 +229,7 @@
     return '<div class="card channel f' + (playing ? ' is-playing' : '') + '" tabindex="0" data-key="live:' + ch.id + '" data-live="' + ch.id + '" data-ctx="' + esc(ctx || '') + '">' +
       '<div class="frame">' + frameImg(ch.logo, ch.name) +
       (playing ? '<span class="corner live-tag"><span class="dot"></span>Tocando</span>' : last ? '<span class="corner">Último</span>' : '') +
+      (ch.health && HEALTH_SHORT[ch.health] ? '<span class="corner warn" title="' + esc(HEALTH_WARN[ch.health]) + '">⚠ ' + esc(HEALTH_SHORT[ch.health]) + '</span>' : '') +
       (isFav(ch.id) ? '<span class="fav-mark" title="Favorito">★</span>' : '') + '</div>' +
       '<div class="label">' + esc(ch.name) + '</div><div class="sublabel">' + esc(line) + '</div></div>';
   }
@@ -1068,7 +1069,14 @@
           if (P.mediaFixes === 1) hls.recoverMediaError(); else { hls.swapAudioCodec(); hls.recoverMediaError(); }
           return;
         }
-        var reason = data.type === window.Hls.ErrorTypes.NETWORK_ERROR ? (data.response && data.response.code ? 'http' + data.response.code : 'network') : 'media';
+        var reason = 'media';
+        if (data.type === window.Hls.ErrorTypes.NETWORK_ERROR) {
+          var code = data.response && data.response.code;
+          if (/TIMEOUT/i.test(String(data.details || ''))) reason = 'timeout';
+          else if (code >= 500) reason = 'http5xx';
+          else if (code) reason = 'http' + code;
+          else reason = 'network';
+        }
         onFail(reason);
       });
       hls.loadSource(url);
@@ -1091,13 +1099,43 @@
     setMsg(null);
   });
 
+  // Saúde vinda do teste do servidor: texto curto do aviso antes de tocar.
+  var HEALTH_SHORT = { http: 'só http', login: 'pede login', forbidden: 'recusado', expired: 'link vencido', notfound: 'fora do ar', down: 'instável', cors: 'bloqueado', timeout: 'lento', format: 'formato' };
+  var HEALTH_WARN = {
+    http: 'no último teste, o link não tinha segurança (http)',
+    login: 'no último teste, o provedor pediu login',
+    forbidden: 'no último teste, o provedor recusou o acesso',
+    expired: 'no último teste, o link já tinha vencido',
+    notfound: 'no último teste, o link não existia',
+    down: 'no último teste, o servidor do canal deu erro',
+    cors: 'no último teste, o servidor não deixou o app tocar',
+    timeout: 'no último teste, o servidor demorou demais',
+    format: 'no último teste, o link não levava a um vídeo'
+  };
+  /** Motivo técnico → motivo da mensagem. Um "network" sem detalhe usa o diagnóstico do servidor, se houver. */
+  function failReason(reason, ch) {
+    if (reason === 'http401') return 'login';
+    if (reason === 'http403') return 'forbidden';
+    if (reason === 'http404') return 'notfound';
+    if (reason === 'http410') return 'expired';
+    if (reason === 'http5xx') return 'down';
+    if (reason === 'network' && ch && ch.health && HEALTH_WARN[ch.health]) return ch.health === 'http' ? 'mixed' : ch.health;
+    return reason;
+  }
   function failText(reason, stream) {
-    if (reason === 'mixed') return ['Este link não abre nesta página', 'O canal usa http:// e o navegador bloqueia vídeo sem segurança numa página https. Peça ao administrador um link https.'];
+    var extra = stream && (stream.ua || stream.ref) ? ' Ele também pede um cabeçalho especial que o navegador não envia.' : '';
+    if (reason === 'mixed') return ['Canal só em http', 'O link deste canal não tem segurança (http), e o navegador não toca vídeo assim dentro do app. Só funciona se o administrador achar um link https.'];
     if (reason === 'nohls') return ['Formato não suportado aqui', 'Este navegador não toca HLS (.m3u8). Tente outro navegador na TV box, como o TV Bro.'];
-    if (/^http(401|403)$/.test(reason)) return ['Acesso recusado pela origem', 'O provedor do canal não liberou este aparelho (pode ser bloqueio por região ou login).' + (stream && (stream.ua || stream.ref) ? ' Ele também pede um cabeçalho especial que o navegador não envia.' : '')];
-    if (/^http404$/.test(reason)) return ['Canal fora do ar', 'O link do canal não existe mais. Avise o administrador.'];
+    if (reason === 'login') return ['Este canal pede login', 'O provedor exige uma conta para assistir, e o FamiliaTV não faz esse login.'];
+    if (reason === 'forbidden') return ['Acesso recusado pelo provedor', 'O canal não liberou este aparelho. Pode ser bloqueio por região ou o canal só toca no site dele.' + extra];
+    if (reason === 'expired') return ['Link expirado', 'O endereço deste canal venceu. O administrador precisa atualizar a lista para pegar o link novo.'];
+    if (reason === 'notfound') return ['Canal fora do ar', 'O link do canal não existe mais. Avise o administrador.'];
+    if (reason === 'down') return ['Servidor do canal com problema', 'O servidor do canal está com erro agora. Tente de novo mais tarde.'];
+    if (reason === 'timeout') return ['O canal não respondeu', 'O servidor do canal demorou demais para responder.'];
+    if (reason === 'cors') return ['Canal bloqueado para apps', 'O servidor do canal não deixa outros sites tocarem o vídeo. Ele só funciona no site ou no app do próprio canal.'];
+    if (reason === 'format') return ['Formato não suportado', 'O link não leva a um vídeo que o navegador consiga tocar.'];
     if (reason === 'media') return ['Não deu para decodificar o vídeo', 'O formato deste canal não é compatível com este navegador.'];
-    return ['Este canal não respondeu', 'Pode estar fora do ar ou bloqueado para o navegador.' + (stream && (stream.ua || stream.ref) ? ' Ele pede um cabeçalho especial que o navegador não envia.' : '')];
+    return ['Este canal não respondeu', 'Pode estar fora do ar ou bloqueado para outros sites.' + extra];
   }
 
   function enterFullscreen() {
@@ -1139,7 +1177,7 @@
     var ch = idx.live[id];
     clearTimers();
     if (!ch || !liveOk(ch)) { setMsg('Canal indisponível', 'Use ↑ ↓ para trocar de canal.'); return; }
-    P.item = ch; P.streamIndex = streamIndex; P.retries = 0; P.mediaFixes = 0;
+    P.item = ch; P.streamIndex = streamIndex; P.retries = 0; P.mediaFixes = 0; P.failed = false;
     var logo = $('#osd-logo');
     if (ch.logo) { logo.src = ch.logo; logo.hidden = false; logo.onerror = function () { logo.hidden = true; }; } else logo.hidden = true;
     $('#osd-title').textContent = ch.name;
@@ -1148,6 +1186,7 @@
     $('#osd-hint').innerHTML = '<kbd>↑ ↓</kbd>trocar<kbd>←</kbd>lista<kbd>OK</kbd>informações<kbd>→</kbd>opções<kbd>Voltar</kbd>sair';
     showOsd();
     setMsg(null);
+    if (ch.health && HEALTH_WARN[ch.health]) setMsg('Tentando mesmo assim…', 'Atenção: ' + HEALTH_WARN[ch.health] + '.');
     addHistory(id);
     play(ch, streamIndex);
   }
@@ -1157,13 +1196,16 @@
     var tryNext = function (reason) {
       if (P.item !== ch) return;
       if (streamIndex + 1 < ch.streams.length) { play(ch, streamIndex + 1); return; }
-      var t = failText(reason, s);
+      var t = failText(failReason(reason, ch), s);
       destroyHls(); resetVideo();
-      setMsg(t[0], t[1] + ' Use ↑ ↓ para trocar de canal.');
+      P.failed = true;
+      setMsg(t[0], t[1] + ' OK tenta de novo · ↓ próximo canal.');
+      $('#osd-hint').innerHTML = '<kbd>OK</kbd>tentar de novo<kbd>↑ ↓</kbd>trocar<kbd>←</kbd>lista<kbd>→</kbd>opções<kbd>Voltar</kbd>sair';
     };
     var reconnect = function (reason) {
       if (P.item !== ch || !P.open) return;
-      if (/^http(401|403|404)$/.test(reason) || reason === 'media' || reason === 'nohls' || P.retries >= RETRY_DELAYS.length) { tryNext(reason); return; }
+      var known = reason === 'network' && (ch.health === 'cors' || ch.health === 'http' || ch.health === 'format');
+      if (/^http(401|403|404|410)$/.test(reason) || reason === 'media' || reason === 'nohls' || known || P.retries >= RETRY_DELAYS.length) { tryNext(reason); return; }
       var wait = RETRY_DELAYS[P.retries];
       P.retries++;
       setMsg('Reconectando…', 'O sinal caiu. Tentativa ' + P.retries + ' de ' + RETRY_DELAYS.length + '.');
@@ -1191,6 +1233,7 @@
   }
 
   function playerKey(k) {
+    if (!P.panel && P.failed && k === 'ok' && P.item) { tune(P.item.id, 0); return; }
     if (P.panel) {
       if (k === 'back') { closePanel(); return; }
       if (P.panel === 'list' && (k === 'chup' || k === 'chdown')) { closePanel(); zap(k === 'chup' ? -1 : 1); return; }
@@ -1361,8 +1404,12 @@
     focusEl($('#view .f'), true);
   }
   /** Recarrega catálogo e guia (de hora em hora, ou no botão das Configurações). */
+  var lastReload = 0;
   function reloadData(loud) {
+    var before = C ? C.version : null;
+    lastReload = Date.now();
     return loadCatalog().then(loadEpg).then(function () {
+      if (!loud && before !== null && C.version === before) return;
       renderMenu();
       Object.keys(views).forEach(function (h) { if (views[h] !== current) invalidate(h); });
       if (current && current.refresh) current.refresh();
@@ -1385,5 +1432,9 @@
   }
   registerSw();
   if (!deviceToken()) askCode(); else start();
-  setInterval(function () { if (C && !P.open) reloadData(false); }, 60 * 60 * 1000);
+  // catálogo novo: a cada 5 minutos e quando o app volta para a tela (no máximo 1 vez por minuto)
+  setInterval(function () { if (C && !P.open) reloadData(false); }, 5 * 60 * 1000);
+  document.addEventListener('visibilitychange', function () {
+    if (document.visibilityState === 'visible' && C && !P.open && Date.now() - lastReload > 60 * 1000) reloadData(false);
+  });
 })();
