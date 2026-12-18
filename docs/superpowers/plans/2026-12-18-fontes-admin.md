@@ -43,6 +43,19 @@ e grava `catalog/fontes-status.json`, que o app mostra.
 - [ ] Simulador: `fontes.json` com Free-TV (ok), lista pausada e lista HTML → status com 1 ok, 1 erro, pausada ausente.
 - [ ] Commit "Robô: listas M3U vêm de fontes.json".
 
+### Task 1b: Ajustes por canal, canais ocultos e registro de falhas
+
+**Files:** Modify `robot/robot.mjs` (`buildLive`), `robot/fontes.mjs`; Test simulador + `test/fontes.test.mjs`.
+
+**Interfaces — Consumes:** `loadFontes` → passa a devolver também `channels: {[id]: {show?, url?}}`.
+**Produces:** canal com `hidden: true`/`forceShow: true`; `failureReason(test) -> 'timeout'|'geo'|'gone'|'notStream'|'http'`;
+`status.falhas: [{id, name, country, pt, reason, status, url, at}]` (canais que ficaram ocultos ou sumiram por falha).
+
+- [ ] Teste: `failureReason({status:-1})==='timeout'`, `{status:403}`→`geo`, `{status:404}`→`gone`, `{status:200, ok:false}`→`notStream`.
+- [ ] Simulador: canal com link 404 vira item em `falhas` e some; canal 403 fica `hidden`; com `channels[id].show` fica visível;
+  com `channels[id].url` apontando para link bom ganha stream `source:'admin'` em primeiro lugar e deixa de estar oculto.
+- [ ] Commit "Robô: canais com defeito ficam ocultos, registro de falhas e ajustes por canal".
+
 ### Task 2: Guias XMLTV cadastrados
 
 **Files:** Modify `robot/robot.mjs` (`buildEpg`); Create helper `matchXmltvChannels` em `robot/fontes.mjs`; Test `test/fontes.test.mjs`.
@@ -68,7 +81,7 @@ e grava `catalog/fontes-status.json`, que o app mostra.
 
 **Interfaces — Produces:** `gh(method, path, body) -> Promise<{status, data}>` com base `GH_API` (padrão `https://api.github.com`, trocável por `localStorage['ftv.ghApi']` só para teste); `readFontes() -> {data, sha}`; `saveFontes(data, sha, msg)`; `runCatalog()` (POST `actions/workflows/catalogo.yml/dispatches` `{ref:'main'}`).
 
-- [ ] Teste Playwright (D-pad): sem chave mostra campo "Chave do GitHub"; com chave lista Free-TV e status; adicionar "Teste" + link → PUT com mensagem "Fontes: adiciona Teste"; pausar → `active:false`; apagar pede confirmação; mock 401 → mensagem de chave; mock 409 na 1ª → recarrega e grava; "Atualizar agora" chama dispatch; perfil infantil não chega em `#/fontes`.
+- [ ] Teste Playwright (D-pad): canal `hidden` não aparece no Ao vivo nem na busca; seção "Canais com problema" lista `falhas` (Brasil e português por padrão), "Trocar link" grava `channels[id].url`, "Mostrar mesmo assim" grava `show:true` e "Voltar a ocultar" remove; editar lista troca nome/link; sem chave mostra campo "Chave do GitHub"; com chave lista Free-TV e status; adicionar "Teste" + link → PUT com mensagem "Fontes: adiciona Teste"; pausar → `active:false`; apagar pede confirmação; mock 401 → mensagem de chave; mock 409 na 1ª → recarrega e grava; "Atualizar agora" chama dispatch; perfil infantil não chega em `#/fontes`.
 - [ ] Rodar — falha.
 - [ ] Implementar (base64 UTF-8 via `btoa(unescape(encodeURIComponent(s)))`; rota atrás do mesmo PIN de `config`; botão "Esquecer chave").
 - [ ] Rodar teste novo + `ftv_test.py` antigo — passa.
