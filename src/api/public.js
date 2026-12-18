@@ -19,3 +19,11 @@ export async function getCatalog(request, env) {
     headers: { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store', 'x-content-type-options': 'nosniff' },
   });
 }
+
+export async function getEpg(request, env) {
+  await requireDevice(request, env);
+  const text = await env.KV.get('epg');
+  return new Response(text || '{"programs":{}}', {
+    headers: { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store', 'x-content-type-options': 'nosniff' },
+  });
+}

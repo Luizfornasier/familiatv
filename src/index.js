@@ -1,6 +1,8 @@
 // FamiliaTV — Worker: entrega o app (arquivos estáticos), a API e roda a fila de importação pelo cron.
 import { json, fail, HttpError } from './lib/http.js';
-import { postDevice, getCatalog } from './api/public.js';
+import { postDevice, getCatalog, getEpg } from './api/public.js';
+import * as guides from './api/admin-epg.js';
+import { scheduleEpgDue } from './importer/epg-jobs.js';
 import { requireAdmin } from './auth/access.js';
 import * as sources from './api/admin-sources.js';
 import * as curation from './api/admin-channels.js';
@@ -12,6 +14,7 @@ const publicRoutes = [
   ['GET', /^\/api\/health$/, () => json({ ok: true })],
   ['POST', /^\/api\/device$/, postDevice],
   ['GET', /^\/api\/catalog$/, getCatalog],
+  ['GET', /^\/api\/epg$/, getEpg],
 ];
 
 /** Rotas do administrador: as funções recebem também {email} de quem está logado. */
@@ -37,6 +40,11 @@ const adminRoutes = [
   ['POST', /^\/api\/admin\/admins$/, curation.addAdmin],
   ['DELETE', /^\/api\/admin\/admins\/([^/]+)$/, curation.removeAdmin],
   ['GET', /^\/api\/admin\/log$/, curation.getLog],
+  ['GET', /^\/api\/admin\/epg$/, guides.listGuides],
+  ['POST', /^\/api\/admin\/epg$/, guides.createGuide],
+  ['PATCH', /^\/api\/admin\/epg\/(\d+)$/, guides.patchGuide],
+  ['DELETE', /^\/api\/admin\/epg\/(\d+)$/, guides.deleteGuide],
+  ['POST', /^\/api\/admin\/epg\/(\d+)\/refresh$/, guides.refreshGuide],
 ];
 
 function match(routes, request, url) {
@@ -89,6 +97,7 @@ export default {
   // a cada minuto: enfileira o que venceu e faz uma etapa da fila
   async scheduled(event, env, ctx) {
     await scheduleDue(env);
+    await scheduleEpgDue(env);
     await runNextStep(env);
     await publishIfDirty(env);
   },
