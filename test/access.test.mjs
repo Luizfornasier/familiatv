@@ -87,3 +87,17 @@ test('modo de desenvolvimento só vale com ENVIRONMENT=development', async () =>
     assert.equal((await prod.fetch('/api/admin/me')).status, 503);
   } finally { await dev.close(); await prod.close(); }
 });
+
+test('sem ADMIN_EMAILS e sem administradores, o primeiro login válido do Access vira administrador (e só ele)', async () => {
+  const w3 = await startWorker({
+    bindings: { ACCESS_TEAM_DOMAIN: TEAM, ACCESS_AUD: AUD },
+    outbound: (req) => (req.url === TEAM + '/cdn-cgi/access/certs' ? Response.json(jwks) : new Response('não', { status: 404 })),
+  });
+  try {
+    const as = async (email) => w3.fetch('/api/admin/me', { headers: { 'cf-access-jwt-assertion': await jwt(good, claims({ email })) } });
+    assert.equal((await as('dono@exemplo.com')).status, 200);
+    assert.equal((await as('outro@exemplo.com')).status, 403);
+    const rows = (await w3.env.DB.prepare('SELECT email FROM admins').all()).results;
+    assert.deepEqual(rows.map((r) => r.email), ['dono@exemplo.com']);
+  } finally { await w3.close(); }
+});

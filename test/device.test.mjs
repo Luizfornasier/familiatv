@@ -68,3 +68,18 @@ test('trocar o código desconecta os aparelhos (401 no catálogo)', async () => 
   assert.equal(c.status, 401);
   assert.match((await c.json()).error, /código/i);
 });
+
+test('sem SESSION_SECRET configurado, o Worker cria um segredo próprio no banco e continua funcionando', async () => {
+  const w2 = await startWorker({ noSecret: true, bindings: { ENVIRONMENT: 'development', DEV_ADMIN_EMAIL: 'luiz@exemplo.com' } });
+  try {
+    const put = await w2.fetch('/api/admin/settings', { method: 'PUT', headers: { 'x-ftv-admin': '1', 'content-type': 'application/json' }, body: JSON.stringify({ house_code: '246810' }) });
+    assert.equal(put.status, 200);
+    const secret = (await w2.env.DB.prepare("SELECT value FROM settings WHERE key = 'session_secret'").first()).value;
+    assert.ok(secret.length >= 32);
+    const r = await w2.fetch('/api/device', { method: 'POST', body: JSON.stringify({ code: '246810' }) });
+    assert.equal(r.status, 200);
+    const { token } = await r.json();
+    assert.equal((await w2.fetch('/api/catalog', { headers: { authorization: 'Bearer ' + token } })).status, 200);
+    assert.equal((await w2.env.DB.prepare("SELECT value FROM settings WHERE key = 'session_secret'").first()).value, secret);
+  } finally { await w2.close(); }
+});

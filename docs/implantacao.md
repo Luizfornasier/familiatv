@@ -30,11 +30,13 @@ Crie as tabelas:
 npm run db:migrate
 ```
 
-## 3. Segredos
+## 3. Segredos (opcionais)
+
+Não precisa criar nenhum: na primeira vez, o Worker cria sozinho um segredo aleatório e guarda no D1, e o primeiro
+e-mail que entrar pelo Access vira o administrador. Se preferir fixar:
 
 ```bash
-node -e "console.log(require('crypto').randomBytes(48).toString('base64'))"   # gera um texto aleatório
-npx wrangler secret put SESSION_SECRET     # cole o texto gerado acima
+npx wrangler secret put SESSION_SECRET     # texto aleatório com 32+ caracteres
 npx wrangler secret put ADMIN_EMAILS       # seu e-mail (vários: separados por vírgula)
 ```
 
@@ -58,12 +60,9 @@ código da casa); o painel ainda está fechado até o passo 5.
    - caminho `api/admin/*`
 4. **Policy**: ação *Allow*, regra *Emails* = seu e-mail. Método de login: **One-time PIN** (código por e-mail).
 5. Salve e copie a **Application Audience (AUD) Tag** do aplicativo.
-6. No PC:
-   ```bash
-   npx wrangler secret put ACCESS_AUD        # cole a AUD Tag
-   ```
-   e em `wrangler.jsonc` preencha `"ACCESS_TEAM_DOMAIN": "https://suacasa.cloudflareaccess.com"`. Publique de novo:
-   `npm run deploy`.
+6. Em `wrangler.jsonc`, preencha `"ACCESS_AUD": "<a AUD Tag>"` e `"ACCESS_TEAM_DOMAIN": "https://suacasa.cloudflareaccess.com"`
+   e publique de novo (`npm run deploy`, ou um push se a publicação automática já estiver ligada).
+   Garanta que a política do Access libera **só** o seu e-mail: o primeiro login vira o administrador.
 
 > Se o painel da Cloudflare não aceitar caminho no endereço `workers.dev`, proteja o Worker inteiro com o Access
 > (Workers & Pages → familiatv → Settings → Domains & Routes → *Enable Cloudflare Access*) e libere como públicos todos

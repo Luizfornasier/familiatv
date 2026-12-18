@@ -56,7 +56,14 @@ async function isAdminEmail(env, email) {
   const seed = String(env.ADMIN_EMAILS || '').split(',').map((s) => s.trim().toLowerCase()).filter(Boolean);
   if (seed.includes(email)) return true;
   const row = await env.DB.prepare('SELECT 1 AS ok FROM admins WHERE lower(email) = ?').bind(email).first();
-  return !!row;
+  if (row) return true;
+  // primeira entrada: sem ADMIN_EMAILS e sem ninguém cadastrado, quem passou pelo Access (política só com o seu
+  // e-mail) vira o primeiro administrador. Depois disso, só quem estiver na lista.
+  if (!seed.length) {
+    const r = await env.DB.prepare('INSERT INTO admins (email) SELECT ? WHERE NOT EXISTS (SELECT 1 FROM admins)').bind(email).run();
+    return r.meta.changes === 1;
+  }
+  return false;
 }
 
 /**

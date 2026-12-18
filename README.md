@@ -47,15 +47,15 @@ XMLTV), aprova canal por canal, e todos os aparelhos da casa — TV box, PC e ce
 
 | Nome | Tipo | Para quê |
 |---|---|---|
-| `SESSION_SECRET` | segredo | Assina os tokens dos aparelhos e protege o código da casa. Texto aleatório com 32+ caracteres. |
-| `ADMIN_EMAILS` | segredo | E-mails de administrador, separados por vírgula (outros podem ser adicionados no painel). |
-| `ACCESS_AUD` | segredo | "Application Audience (AUD) Tag" do aplicativo do Cloudflare Access. |
 | `ACCESS_TEAM_DOMAIN` | variável (`wrangler.jsonc`) | Ex.: `https://suacasa.cloudflareaccess.com`. |
+| `ACCESS_AUD` | variável (`wrangler.jsonc`) | "Application Audience (AUD) Tag" do aplicativo do Cloudflare Access (não é segredo). |
+| `SESSION_SECRET` | segredo, opcional | Assina os tokens dos aparelhos. Sem ele, o Worker cria um aleatório na primeira vez e guarda no D1. |
+| `ADMIN_EMAILS` | segredo, opcional | E-mails de administrador. Sem ele, o primeiro e-mail que entrar pelo Access vira o administrador; outros são adicionados no painel. |
 | `ENVIRONMENT` | variável | `production`. Só no PC, em `.dev.vars`, use `development` (libera o painel sem Access). |
 | `DEV_ADMIN_EMAIL` | só `.dev.vars` | E-mail usado no painel durante o desenvolvimento local. |
 | `EPG_CHUNK_BYTES` | opcional | Tamanho do pedaço do guia por etapa (padrão 512 KB). |
 
-Nenhum segredo vai para o repositório nem para o código do app. Sem `ACCESS_AUD`, a área do administrador fica fechada.
+Nenhum segredo vai para o repositório nem para o código do app. Sem `ACCESS_AUD`, a área do administrador fica fechada. Como o primeiro login vira administrador quando não há `ADMIN_EMAILS`, a política do Access precisa liberar só o(s) seu(s) e-mail(s).
 
 ## Limites do plano grátis (dez/2026)
 

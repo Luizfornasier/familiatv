@@ -21,7 +21,7 @@ export function migrationStatements() {
  * @param {Record<string,string>} [opts.bindings] variáveis e segredos
  * @param {(req: Request) => Response|Promise<Response>} [opts.outbound] responde aos fetch() externos do Worker
  */
-export async function startWorker({ bindings = {}, outbound } = {}) {
+export async function startWorker({ bindings = {}, outbound, noSecret = false } = {}) {
   const handler = { fn: outbound || (() => new Response('sem rede no teste', { status: 599 })) };
   const mf = new Miniflare({
     modules: true,
@@ -31,7 +31,7 @@ export async function startWorker({ bindings = {}, outbound } = {}) {
     compatibilityFlags: ['nodejs_compat'],
     d1Databases: { DB: 'familiatv-test' },
     kvNamespaces: ['KV'],
-    bindings: { SESSION_SECRET: 'segredo-de-teste-com-mais-de-32-caracteres!!', ...bindings },
+    bindings: { ...(noSecret ? {} : { SESSION_SECRET: 'segredo-de-teste-com-mais-de-32-caracteres!!' }), ...bindings },
     serviceBindings: { ASSETS: () => new Response('<!doctype html><title>FamiliaTV</title>', { headers: { 'content-type': 'text/html' } }) },
     outboundService: (req) => handler.fn(req),
   });

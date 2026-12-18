@@ -28,9 +28,10 @@
   // fila de importação: uma etapa curta por minuto (o plano grátis permite 5 agendamentos por conta)
   "triggers": { "crons": ["* * * * *"] },
 
-  // variáveis públicas (segredos ficam em `wrangler secret put`, nunca aqui)
+  // variáveis públicas (nada aqui é segredo: a AUD do Access e o domínio da equipe aparecem em todo login)
   "vars": {
     "ACCESS_TEAM_DOMAIN": "",
+    "ACCESS_AUD": "",
     "ENVIRONMENT": "production"
   },
 
