@@ -33,7 +33,8 @@ npm run db:migrate
 ## 3. Segredos
 
 ```bash
-npx wrangler secret put SESSION_SECRET     # cole um texto aleatório longo (ex.: saída de `openssl rand -base64 48`)
+node -e "console.log(require('crypto').randomBytes(48).toString('base64'))"   # gera um texto aleatório
+npx wrangler secret put SESSION_SECRET     # cole o texto gerado acima
 npx wrangler secret put ADMIN_EMAILS       # seu e-mail (vários: separados por vírgula)
 ```
 
@@ -49,10 +50,11 @@ código da casa); o painel ainda está fechado até o passo 5.
 ## 5. Proteger o painel com o Cloudflare Access
 
 1. No painel da Cloudflare: **Zero Trust** (na primeira vez, escolha um nome de equipe, ex.: `suacasa`, e o plano **Free**).
+   A Cloudflare pede os dados de pagamento mesmo no plano Free, mas não cobra nada.
 2. **Access → Applications → Add an application → Self-hosted**.
 3. Nome: `FamiliaTV admin`. Em **Public hostname**, adicione dois destinos com o domínio
    `familiatv.SEU-SUBDOMINIO.workers.dev`:
-   - caminho `admin`
+   - caminho `admin` (sem asterisco: `admin/*` não cobre o próprio `/admin`)
    - caminho `api/admin/*`
 4. **Policy**: ação *Allow*, regra *Emails* = seu e-mail. Método de login: **One-time PIN** (código por e-mail).
 5. Salve e copie a **Application Audience (AUD) Tag** do aplicativo.
