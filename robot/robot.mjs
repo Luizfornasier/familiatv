@@ -11,6 +11,7 @@ import { gunzipSync } from 'node:zlib';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import config from './config.mjs';
+import { loadFontes, writeFontesStatus, failureReason, matchXmltvChannels, isAdultEntry, readBodyCapped } from './fontes.mjs';
 import {
   UA, decodeSubtitle, first, getJSON, http, log, norm, parseSubtitle, pool,
   sleep, splitEpisode, stripHtml, subtitleLang, toVTT,
@@ -18,6 +19,7 @@ import {
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const OUT = process.env.CATALOG_DIR || join(HERE, '..', 'catalog');
+const ROOT = process.env.FONTES_DIR || join(HERE, '..');
 const IPTV = process.env.IPTV_API || 'https://iptv-org.github.io/api';
 const ARCHIVE = process.env.ARCHIVE_BASE || 'https://archive.org';
 const OS_API = process.env.OS_API || 'https://api.opensubtitles.com/api/v1';
@@ -112,7 +114,7 @@ function youtubeEmbed(url) {
 const OFFICIAL_FREE = /pluto\.tv|plutotv|samsung|jmp2\.uk|plex\.tv|amagi\.tv|wurl\.(com|tv)|rakuten|xumo|roku|lgchannels|stingray|tubi|runtime\.tv|filmrise|redbox/i;
 const isOfficialFree = (url, name) => OFFICIAL_FREE.test(url) || /pluto tv/i.test(name || '');
 
-async function buildLive(state) {
+async function buildLive(state, fontes, status) {
   const cfg = config.live;
   const all = cfg.countries === 'all';
   const priority = new Set(cfg.priorityCountries || ['BR']);
@@ -157,29 +159,51 @@ async function buildLive(state) {
   }
 
   const nameToCode = new Map(countryList.map((c) => [norm(c.name), c.code]));
-  for (const pl of cfg.extraPlaylists || []) {
+  // canais que o iptv-org bloqueia ou marca como adulto: nas listas cadastradas, entrada sem tvg-id é checada pelo nome
+  const badNames = new Set(channels.filter((c) => c.is_nsfw || blocked.has(c.id)).map((c) => norm(c.name)));
+  const m3uStatus = {};
+  for (const pl of fontes.m3u) {
+    const st = { at: new Date().toISOString(), name: pl.name, url: pl.url, ok: false, entries: 0, added: 0, cut: 0, error: null };
+    m3uStatus[pl.id] = st;
     try {
       const res = await http(pl.url, { timeout: 60000 });
-      if (!res.ok) throw new Error(`HTTP ${res.status}`);
-      const entries = parseM3U(await res.text());
+      if (!res.ok) throw new Error(`o link respondeu HTTP ${res.status}`);
+      const text = (await readBodyCapped(res, 50 * 1024 * 1024, 120000)).toString('utf8');
+      if (!/#EXTM3U|#EXTINF/i.test(text.slice(0, 200000))) throw new Error('não parece uma lista M3U');
+      const entries = parseM3U(text);
+      st.entries = entries.length;
       let added = 0;
       for (const e of entries) {
-        if (!/^https?:\/\//.test(e.url) || isPayTv(e.name)) continue;
+        if (!/^https?:\/\//.test(e.url)) continue;
+        if (isPayTv(e.name) || isAdultEntry(e.name, e.group) || badNames.has(norm(e.name))) { st.cut++; continue; }
         const tvg = (e.tvgId || '').split('@')[0];
         const s = { url: youtubeEmbed(e.url) || e.url, quality: null, referrer: e.referrer, user_agent: e.userAgent, labels: [], title: e.name, youtube: !!youtubeEmbed(e.url) };
         if (tvg && chosen.has(tvg)) { pushStream(tvg, s, pl.name); added++; continue; }
         if (tvg && allById.has(tvg)) continue; // canal existe mas foi filtrado (bloqueio, adulto, fora dos países)
         const code = nameToCode.get(norm(e.group)) || null;
         if (!all && !(code && cfg.countries.includes(code))) continue;
-        const id = `${pl.name.toLowerCase()}:${norm(e.name).replace(/\s+/g, '-')}`;
+        const id = `${pl.id}:${norm(e.name).replace(/\s+/g, '-')}`;
         if (!extraChannels.has(id)) extraChannels.set(id, { id, name: e.name, country: code, categories: [], logo: e.logo || null });
         pushStream(id, s, pl.name);
         added++;
       }
-      log(`TV ao vivo: lista ${pl.name}: ${entries.length} entradas, ${added} aproveitadas.`);
+      st.added = added; st.ok = true;
+      log(`TV ao vivo: lista ${pl.name}: ${entries.length} entradas, ${added} aproveitadas, ${st.cut} de TV paga cortadas.`);
     } catch (err) {
-      log(`TV ao vivo: lista ${pl.name} falhou (${err.message}).`);
+      st.error = err.name === 'AbortError' || /abort|timeout/i.test(err.message) ? 'o link demorou demais para responder' : err.message;
+      log(`TV ao vivo: lista ${pl.name} falhou (${st.error}).`);
     }
+  }
+  status.m3u = m3uStatus;
+
+  // links trocados pelo administrador (passam pelo mesmo teste)
+  const channelErrors = {};
+  for (const [id, adj] of Object.entries(fontes.channels)) {
+    if (!adj.url) continue;
+    const c = chosen.get(id) || extraChannels.get(id);
+    if (!c) { channelErrors[id] = isPayTv(id) ? 'canal de TV por assinatura' : 'canal não existe mais nas listas'; continue; }
+    const yt = youtubeEmbed(adj.url);
+    pushStream(id, { url: yt || adj.url, quality: null, labels: [], title: c.name, youtube: !!yt }, 'admin');
   }
 
   // tira links repetidos no mesmo canal
@@ -215,11 +239,18 @@ async function buildLive(state) {
   }
 
   const out = new Map();
+  const lastFail = new Map(); // canal -> primeira falha vista (para o registro do administrador)
+  const adminLinks = {};       // canal -> resultado do teste do link trocado pelo administrador
   for (const { chId, s, source } of unique) {
     const r = state.tests[s.url] || null; // null = ainda não testado
+    if (source === 'admin') {
+      const bad = r && !r.ok;
+      adminLinks[chId] = { url: s.url, ok: r ? r.ok : null, at: r ? r.at : null, ...(bad ? { reason: (r.status === 403 || r.status === 451) ? 'geo' : failureReason(r) } : {}) };
+    }
     if (r) {
       const geo = (s.labels || []).some((l) => /geo/i.test(l));
       const likelyGeo = r.status === 403 || r.status === 451 || (geo && r.status !== 404);
+      if (!r.ok && !lastFail.has(chId)) lastFail.set(chId, { reason: likelyGeo ? 'geo' : failureReason(r), status: r.status, url: s.url, at: r.at, source });
       if (!r.ok && !likelyGeo) continue;
     }
     const needsHeaders = !!(s.referrer || s.user_agent);
@@ -267,7 +298,7 @@ async function buildLive(state) {
     }
   }
 
-  const rankStream = (x) => (x.web ? 0 : 4) + (x.verified ? 0 : x.verified === null ? 1 : 2) + (x.type === 'youtube' ? 1 : 0);
+  const rankStream = (x) => (x.web ? 0 : 4) + (x.verified ? 0 : x.verified === null ? 1 : 2) + (x.type === 'youtube' ? 1 : 0) - (x.source === 'admin' ? 0.5 : 0);
   const qNum = (q) => parseInt(String(q || '').replace(/\D/g, ''), 10) || 0;
   const list = [...out.values()];
   for (const ch of list) {
@@ -279,7 +310,25 @@ async function buildLive(state) {
     if (ch.streams.some((s) => s.official)) ch.official = true;
     if (CHANNEL_KIDS(ch)) ch.kids = true;
     if (speaksPt.has(ch.id) || /portugu|brasil|brazil/i.test(ch.name)) ch.pt = true;
+    // nenhum link bom (nem por testar): fica oculto para a família, a não ser que o administrador mande mostrar
+    if ((fontes.channels[ch.id] || {}).show) ch.forceShow = true;
+    else if (!ch.streams.some((x) => x.verified !== false)) ch.hidden = true;
   }
+
+  // registro de falhas: canais ocultos e canais que sumiram porque nenhum link respondeu
+  const falhas = [];
+  for (const [chId, f] of lastFail) {
+    const ch = out.get(chId);
+    if (ch && !ch.hidden) continue;
+    const c = ch || chosen.get(chId) || extraChannels.get(chId);
+    falhas.push({ id: chId, name: c.name, country: c.country || null, pt: !!(speaksPt.has(chId) || /portugu|brasil|brazil/i.test(c.name)) || undefined,
+      reason: f.reason, status: f.status, url: f.url, at: f.at, inCatalog: !!ch, admin: f.source === 'admin' || undefined });
+  }
+  falhas.sort((a, b) => a.name.localeCompare(b.name, 'pt-BR'));
+  status.falhas = falhas;
+  status.channelErrors = channelErrors;
+  status.adminLinks = adminLinks;
+  log(`TV ao vivo: ${list.filter((c) => c.hidden).length} canais ocultos por falha, ${falhas.length} no registro de falhas.`);
   list.sort((a, b) => a.name.localeCompare(b.name, 'pt-BR'));
 
   const used = new Set(list.flatMap((c) => c.categories));
@@ -359,19 +408,10 @@ function xmltvTime(v = '') {
   return Math.round((utc - off) / 1000);
 }
 
-/** Lê o guide.xml do coletor e grava catalog/epg.json com as próximas horas. */
-async function buildEpg() {
-  const file = process.env.EPG_FILE || join(EPG_WORK, 'guide.xml');
-  let raw;
-  try {
-    raw = await readFile(file);
-  } catch {
-    log(`Guia: ${file} não existe (o coletor não rodou ou falhou); mantendo o guia anterior.`);
-    return;
-  }
-  const xml = (raw[0] === 0x1f && raw[1] === 0x8b ? gunzipSync(raw) : raw).toString('utf8');
-  const nowS = Math.floor(Date.now() / 1000);
-  const from = nowS - 3 * 3600, to = nowS + config.epg.hours * 3600;
+const EPG_MAX_BYTES = 200 * 1024 * 1024;
+
+/** Programas de um XMLTV dentro da janela [from, to], por id de canal do guia. */
+function parseXmltvPrograms(xml, from, to) {
   const programs = {};
   let n = 0;
   const re = /<programme\b([^>]*)>([\s\S]*?)<\/programme>/g;
@@ -381,16 +421,106 @@ async function buildEpg() {
     const get = (a) => { const x = attrs.match(new RegExp(`${a}="([^"]*)"`)); return x ? x[1] : ''; };
     const s = xmltvTime(get('start')), e = xmltvTime(get('stop'));
     if (!s || !e || e < from || s > to) continue;
-    const ch = xmlText(get('channel')).split('@')[0];
+    const ch = xmlText(get('channel'));
     const title = (m[2].match(/<title\b[^>]*>([\s\S]*?)<\/title>/) || [])[1];
     if (!ch || !title) continue;
     const desc = (m[2].match(/<desc\b[^>]*>([\s\S]*?)<\/desc>/) || [])[1];
     (programs[ch] ||= []).push({ s, e, t: xmlText(title), ...(desc ? { d: xmlText(desc).slice(0, 240) } : {}) });
     n++;
   }
+  return { programs, n };
+}
+
+/** Canais declarados num XMLTV: [{id, names}] */
+function parseXmltvChannels(xml) {
+  const out = [];
+  const re = /<channel\b[^>]*\bid="([^"]*)"[^>]*>([\s\S]*?)<\/channel>/g;
+  let m;
+  while ((m = re.exec(xml))) {
+    const names = [...m[2].matchAll(/<display-name\b[^>]*>([\s\S]*?)<\/display-name>/g)].map((x) => xmlText(x[1]));
+    out.push({ id: xmlText(m[1]), names });
+  }
+  return out;
+}
+
+async function downloadXmltv(url) {
+  const res = await http(url, { timeout: 180000, retries: 1 });
+  if (!res.ok) throw new Error(`o link respondeu HTTP ${res.status}`);
+  const len = +res.headers.get('content-length') || 0;
+  if (len > EPG_MAX_BYTES) throw new Error('o guia passa de 200 MB');
+  let buf;
+  try {
+    buf = await readBodyCapped(res, EPG_MAX_BYTES, 300000);
+    if (buf[0] === 0x1f && buf[1] === 0x8b) buf = gunzipSync(buf, { maxOutputLength: EPG_MAX_BYTES });
+  } catch (err) {
+    if (/passa de|ERR_BUFFER_TOO_LARGE|larger than/i.test(`${err.code || ''} ${err.message}`)) throw new Error('o guia passa de 200 MB');
+    throw err;
+  }
+  const xml = buf.toString('utf8');
+  if (!/<tv[\s>]/i.test(xml.slice(0, 5000))) throw new Error('não parece um guia XMLTV');
+  return xml;
+}
+
+/** Lê o guide.xml do coletor + os guias cadastrados e grava catalog/epg.json com as próximas horas. */
+async function buildEpg() {
+  const nowS = Math.floor(Date.now() / 1000);
+  const from = nowS - 3 * 3600, to = nowS + config.epg.hours * 3600;
+  let programs = {};
+  let grabberOk = false;
+  const file = process.env.EPG_FILE || join(EPG_WORK, 'guide.xml');
+  try {
+    const raw = await readFile(file);
+    const xml = (raw[0] === 0x1f && raw[1] === 0x8b ? gunzipSync(raw) : raw).toString('utf8');
+    const r = parseXmltvPrograms(xml, from, to);
+    for (const [ch, list] of Object.entries(r.programs)) (programs[ch.split('@')[0]] ||= []).push(...list);
+    grabberOk = true;
+    log(`Guia: coletor iptv-org — ${r.n} programas de ${Object.keys(programs).length} canais.`);
+  } catch {
+    // coletor falhou: parte do guia anterior, para o guia cadastrado só somar canais
+    const prev = await readJSON(join(OUT, 'epg.json'), {});
+    for (const [ch, list] of Object.entries(prev.programs || {})) {
+      const keep = (list || []).filter((x) => x.e >= from);
+      if (keep.length) programs[ch] = keep;
+    }
+    log(`Guia: ${file} não existe (o coletor não rodou ou falhou); usando o guia anterior (${Object.keys(programs).length} canais).`);
+  }
+
+  // guias cadastrados pelo administrador: só completam canais que o coletor não cobriu
+  const fontes = await loadFontes(ROOT, []);
+  const epgStatus = {};
+  if (fontes.epg.length) {
+    const catalog = await readJSON(join(OUT, 'catalog.json'), {});
+    const chans = ((catalog.live || {}).channels || []);
+    for (const g of fontes.epg) {
+      const st = { at: new Date().toISOString(), name: g.name, url: g.url, ok: false, channels: 0, programs: 0, error: null };
+      epgStatus[g.id] = st;
+      try {
+        const xml = await downloadXmltv(g.url);
+        const map = matchXmltvChannels(parseXmltvChannels(xml), chans);
+        const r = parseXmltvPrograms(xml, from, to);
+        const covered = new Set(Object.keys(programs));
+        const got = {};
+        for (const [xid, list] of Object.entries(r.programs)) {
+          const cid = map.get(xid);
+          if (!cid || covered.has(cid)) continue;
+          (got[cid] ||= []).push(...list);
+        }
+        for (const [cid, list] of Object.entries(got)) { programs[cid] = list; st.programs += list.length; }
+        st.channels = Object.keys(got).length;
+        st.ok = true;
+        log(`Guia: ${g.name} — ${st.channels} canais novos, ${st.programs} programas.`);
+      } catch (err) {
+        st.error = /abort|timeout/i.test(err.message) ? 'o link demorou demais para responder' : err.message;
+        log(`Guia: ${g.name} falhou (${st.error}).`);
+      }
+    }
+  }
+  await writeFontesStatus(OUT, { epg: epgStatus });
+
+  if (!grabberOk && !Object.keys(programs).length) { log('Guia: nada novo; mantendo o guia anterior.'); return; }
   for (const k of Object.keys(programs)) programs[k].sort((a, b) => a.s - b.s);
   await writeFile(join(OUT, 'epg.json'), JSON.stringify({ generatedAt: new Date().toISOString(), programs }));
-  log(`Guia: ${n} programas de ${Object.keys(programs).length} canais gravados em epg.json.`);
+  log(`Guia: ${Object.values(programs).reduce((a, l) => a + l.length, 0)} programas de ${Object.keys(programs).length} canais gravados em epg.json.`);
 }
 
 // ======================================================================
@@ -1010,9 +1140,13 @@ async function main() {
   state.subs ||= {};
 
   let live = previous.live || { categories: [], countries: [], channels: [] };
+  const fontes = await loadFontes(ROOT, config.live.extraPlaylists || []);
+  if (fontes.error) log(`Fontes: ${fontes.error}`);
+  log(`Fontes: ${fontes.fromFile ? 'fontes.json' : 'listas padrão do config'} — ${fontes.m3u.length} listas M3U, ${fontes.epg.length} guias, ${Object.keys(fontes.channels).length} ajustes de canal.`);
+  const fontesStatus = { fontesError: fontes.error || null };
   if (!ONLY.length || ONLY.includes('live')) {
     try {
-      live = await buildLive(state);
+      live = await buildLive(state, fontes, fontesStatus);
     } catch (err) {
       log(`TV ao vivo: falhou (${err.message}); mantendo a lista anterior.`);
     }
@@ -1066,6 +1200,7 @@ async function main() {
 
   const catalog = { generatedAt: new Date().toISOString(), kidsGenres: config.tmdb.kidsGenres, live, ...vod };
   await writeFile(join(OUT, 'catalog.json'), JSON.stringify(catalog));
+  if (fontesStatus.m3u) await writeFontesStatus(OUT, fontesStatus);
   await writeFile(join(OUT, 'state.json'), JSON.stringify(state));
   if (ONLY.includes('epg')) await buildEpg();
   const withSub = catalog.movies.filter((m) => m.sub).length + catalog.series.reduce((s, x) => s + x.episodes.filter((e) => e.sub).length, 0);

@@ -124,10 +124,6 @@ body.no-menu .view { left: 0; }
 .card:focus .label { color: var(--text); }
 .card .corner { position: absolute; left: 0.4rem; top: 0.4rem; font-size: 0.7rem; font-weight: 700; padding: 0.05rem 0.4rem; border-radius: 3px; background: rgba(15, 27, 45, 0.88); color: var(--text); }
 .card .corner.off { top: auto; bottom: 0.4rem; left: 0.4rem; background: var(--bg); color: var(--text); }
-.card.site .frame { background: linear-gradient(135deg, var(--surface-2), var(--surface)); border: 1px solid var(--line); }
-.site-name { position: absolute; top: 0; left: 0; right: 0; bottom: 0; display: flex; align-items: center; justify-content: center; text-align: center; padding: 0.6rem;
-  font-family: var(--display); font-weight: 800; font-size: 1.6rem; line-height: 0.95; text-transform: uppercase; color: var(--text); }
-.card.site .sublabel { white-space: normal; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
 .country-list { display: flex; flex-wrap: wrap; max-height: 60vh; overflow-y: auto; text-align: left; scrollbar-width: none; padding: 0.3rem; }
 .country-list::-webkit-scrollbar { display: none; }
 .country-list > * { margin: 0 0.5rem 0.5rem 0; scroll-margin: 1rem; }
@@ -306,3 +302,19 @@ body.no-menu .view { left: 0; }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { transition: none !important; scroll-behavior: auto !important; }
 }
+
+/* ---------- Fontes (administrador) ---------- */
+.fx-list { margin: .4rem 0 .8rem; }
+.fx-item { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; padding: .7rem .9rem; margin-bottom: .5rem; background: var(--surface); border: 1px solid var(--line); border-radius: .6rem; }
+.fx-item .btn-row { margin: .3rem 0 0; }
+.fx-main { flex: 1 1 22rem; min-width: 0; margin-right: 1rem; }
+.fx-main b { font-weight: 700; }
+.fx-main small { display: block; color: var(--muted); font-size: .8rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 100%; }
+.fx-main .fx-c { display: inline; color: var(--muted); }
+.fx-st { display: block; font-size: .85rem; margin-top: .15rem; }
+.fx-st.ok { color: var(--ok); }
+.fx-st.bad { color: var(--danger); }
+.fx-st.wait { color: var(--focus); }
+.fx-st.off { color: var(--muted); }
+.fx-err { color: var(--danger); margin: .4rem 0; }
+.fx-form { border: 1px solid var(--focus); border-radius: .6rem; padding: .8rem 1rem; margin-bottom: 1rem; }
