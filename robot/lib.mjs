@@ -1,7 +1,7 @@
 // Utilitários do robô: requisições com tempo-limite, fila com concorrência,
 // conversão de legendas SRT -> VTT e normalização de texto.
 
-export const UA = 'TelaLivre/1.0 (catalogo pessoal de dominio publico)';
+export const UA = `FamiliaTV/1.0 (${process.env.GITHUB_REPOSITORY ? 'https://github.com/' + process.env.GITHUB_REPOSITORY : 'https://github.com/Luizfornasier/familiatv'}; personal public-domain catalog) node-fetch`;
 
 export const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
@@ -25,7 +25,8 @@ export async function http(url, { timeout = 20000, retries = 2, headers = {}, ..
       });
       clearTimeout(timer);
       if ((res.status === 429 || res.status >= 500) && attempt < retries) {
-        await sleep(1500 * (attempt + 1));
+        const ra = parseInt(res.headers.get('retry-after') || '', 10);
+        await sleep(ra > 0 && ra < 120 ? ra * 1000 : 3000 * (attempt + 1));
         continue;
       }
       return res;

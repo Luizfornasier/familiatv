@@ -765,10 +765,12 @@ async function buildWikidata(state) {
   const stale = legal.filter((f) => olderThan(state.wd[f.qid] && state.wd[f.qid].at, 30)).map((f) => f.qid);
   const batches = [];
   for (let i = 0; i < stale.length; i += 50) batches.push(stale.slice(i, i + 50));
-  let done = 0;
+  let done = 0, refused = 0;
   for (const ids of batches.slice(0, cfg.labelBatchesPerRun || 120)) {
+    if (refused >= 3) { log('Wikidata: pedindo devagar demais não adiantou (429); o resto fica para amanhã.'); break; }
     try {
       const ents = await wbget(ids, 'labels|descriptions|claims|sitelinks');
+      refused = 0;
       for (const id of ids) {
         const e = ents[id];
         if (!e) continue;
@@ -783,9 +785,10 @@ async function buildWikidata(state) {
         };
       }
       done += ids.length;
-      await sleep(300);
+      await sleep(1000);
     } catch (err) {
-      log(`Wikidata: falha num lote de rótulos (${err.message}).`);
+      if (/429/.test(err.message)) { refused++; await sleep(30000); }
+      else log(`Wikidata: falha num lote de rótulos (${err.message.slice(0, 80)}).`);
     }
   }
   const genreIds = [...new Set(Object.values(state.wd).flatMap((x) => x.genres || []))].filter((g) => !state.wdLabels[g]);
@@ -793,11 +796,13 @@ async function buildWikidata(state) {
     try {
       const ents = await wbget(genreIds.slice(i, i + 50), 'labels');
       for (const [id, e] of Object.entries(ents)) state.wdLabels[id] = genreName(pickLabel(e.labels)) || '';
+      await sleep(1000);
     } catch { /* fica para depois */ }
   }
   log(`Wikidata: ${done} fichas atualizadas, ${stale.length - done} ficam para a próxima execução.`);
 
-  return legal.map((f) => {
+  // sem ficha ainda (título em português), o filme espera a próxima execução
+  return legal.filter((f) => state.wd[f.qid] && (state.wd[f.qid].label || state.wd[f.qid].en)).map((f) => {
     const w = state.wd[f.qid] || {};
     const video = f.videos.find((v) => /\.(mp4|webm)$/i.test(v)) || f.videos.find((v) => /\.og[gv]$/i.test(v)) || null;
     return {
