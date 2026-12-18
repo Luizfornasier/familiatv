@@ -3,6 +3,8 @@ import { json, fail, HttpError } from './lib/http.js';
 import { postDevice, getCatalog } from './api/public.js';
 import { requireAdmin } from './auth/access.js';
 import * as sources from './api/admin-sources.js';
+import * as curation from './api/admin-channels.js';
+import { publishIfDirty } from './catalog/publish.js';
 import { scheduleDue, runNextStep } from './importer/jobs.js';
 
 /** Rotas da família: [método, padrão, função(request, env, ctx, params, url)] */
@@ -24,6 +26,17 @@ const adminRoutes = [
   ['GET', /^\/api\/admin\/sources\/(\d+)\/errors$/, sources.sourceErrors],
   ['GET', /^\/api\/admin\/jobs$/, sources.listJobs],
   ['POST', /^\/api\/admin\/jobs\/tick$/, sources.tickJobs],
+  ['GET', /^\/api\/admin\/channels$/, curation.listChannels],
+  ['POST', /^\/api\/admin\/channels\/bulk$/, curation.bulkChannels],
+  ['PATCH', /^\/api\/admin\/channels\/(\d+)$/, curation.patchChannel],
+  ['GET', /^\/api\/admin\/categories$/, curation.listCategories],
+  ['PATCH', /^\/api\/admin\/categories\/(\d+)$/, curation.patchCategory],
+  ['POST', /^\/api\/admin\/publish$/, curation.publishNow],
+  ['GET', /^\/api\/admin\/settings$/, curation.getSettingsApi],
+  ['PUT', /^\/api\/admin\/settings$/, curation.putSettings],
+  ['POST', /^\/api\/admin\/admins$/, curation.addAdmin],
+  ['DELETE', /^\/api\/admin\/admins\/([^/]+)$/, curation.removeAdmin],
+  ['GET', /^\/api\/admin\/log$/, curation.getLog],
 ];
 
 function match(routes, request, url) {
@@ -77,5 +90,6 @@ export default {
   async scheduled(event, env, ctx) {
     await scheduleDue(env);
     await runNextStep(env);
+    await publishIfDirty(env);
   },
 };
