@@ -7,14 +7,6 @@
       "active": true,
       "added": "2026-12-18",
       "updated": "2026-12-18T16:21:28.990Z"
-    },
-    {
-      "id": "teste",
-      "name": "teste",
-      "url": "https://github.com/iptv-com/iptv/raw/refs/heads/main/lists/brazil.m3u",
-      "active": true,
-      "added": "2026-12-18",
-      "updated": "2026-12-18T16:04:07.771Z"
     }
   ],
   "epg": [],
