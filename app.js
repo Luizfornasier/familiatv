@@ -129,7 +129,7 @@
   var idx = { movie: {}, series: {}, ep: {}, live: {}, coll: {} };
   var remote = {};
 
-  var prefs = Object.assign({ subs: true, subScale: 1, subDelay: {}, showAppOnly: false, vodQuality: 'high', onlyPt: false }, store.get('ftv.prefs', {}));
+  var prefs = Object.assign({ fullscreen: true, subs: true, subScale: 1, subDelay: {}, showAppOnly: false, vodQuality: 'high', onlyPt: false }, store.get('ftv.prefs', {}));
   function savePrefs() { store.set('ftv.prefs', prefs); }
 
   var profiles = store.get('ftv.profiles', []);
@@ -356,6 +356,7 @@
   // ====================================================================
   var ICON = {
     inicio: '<path d="M4 11l8-7 8 7v9h-5v-6H9v6H4z"/>',
+    guia: '<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 9h18M9 9v11M15 9v11M3 14.5h18"/>',
     aovivo: '<rect x="3" y="6" width="18" height="13" rx="2"/><path d="M8 2l4 4 4-4"/>',
     filmes: '<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M7 4v16M17 4v16M3 9h4M3 15h4M17 9h4M17 15h4"/>',
     series: '<rect x="3" y="8" width="14" height="12" rx="2"/><path d="M7 4h12a2 2 0 0 1 2 2v10"/>',
@@ -365,9 +366,10 @@
     config: '<circle cx="12" cy="12" r="3"/><path d="M12 3v3M12 18v3M3 12h3M18 12h3M5.6 5.6l2.1 2.1M16.3 16.3l2.1 2.1M5.6 18.4l2.1-2.1M16.3 7.7l2.1-2.1"/>',
     perfis: '<circle cx="12" cy="8" r="4"/><path d="M4 21a8 8 0 0 1 16 0"/>'
   };
+  // [rota, nome que aparece sempre (curto), nome completo (menu aberto)]
   var MENU = [
-    ['inicio', 'Início'], ['aovivo', 'Canais ao vivo'], ['filmes', 'Filmes'], ['series', 'Séries'],
-    ['favoritos', 'Favoritos'], ['historico', 'Histórico'], ['buscar', 'Busca'], ['config', 'Configurações'], ['perfis', 'Trocar perfil']
+    ['inicio', 'Início', 'Início'], ['aovivo', 'Ao vivo', 'Canais ao vivo'], ['guia', 'Guia', 'Guia de programação'], ['filmes', 'Filmes', 'Filmes'], ['series', 'Séries', 'Séries'],
+    ['favoritos', 'Favoritos', 'Favoritos'], ['historico', 'Histórico', 'Histórico'], ['buscar', 'Busca', 'Busca'], ['config', 'Ajustes', 'Configurações'], ['perfis', 'Perfis', 'Trocar perfil']
   ];
   function icon(name) {
     return '<svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">' + ICON[name] + '</svg>';
@@ -375,7 +377,7 @@
   function renderMenu() {
     if (!me) return;
     $('#tabs').innerHTML = MENU.filter(function (m) { return !(me.kids && m[0] === 'config'); }).map(function (m) {
-      return '<a class="mi f" tabindex="0" data-key="m:' + m[0] + '" data-go="#/' + m[0] + '">' + icon(m[0]) + '<span>' + m[1] + '</span></a>';
+      return '<a class="mi f" tabindex="0" data-key="m:' + m[0] + '" data-go="#/' + m[0] + '" title="' + m[2] + '">' + icon(m[0]) + '<span class="lbl">' + m[1] + '</span><span class="full">' + m[2] + '</span></a>';
     }).join('');
     $('#menu-avatar').outerHTML = '<div class="avatar sm" id="menu-avatar" style="background:' + esc(me.color) + '">' + esc(me.name.charAt(0).toUpperCase()) + '</div>';
     $('#menu-pname').textContent = me.name + (me.kids ? ' (infantil)' : '');
@@ -674,10 +676,23 @@
   function viewLive(v, arg) {
     var sel = { cat: 'todos', country: arg === 'oficiais' ? 'todos' : homeCountry(), q: 'todas', off: arg === 'oficiais' };
     var MAX = 400;
-    v.el.innerHTML = '<div class="page-head"><h1 class="page-title">Canais ao vivo</h1><div id="lv-chips"></div><div class="count" id="lv-count"></div></div>' +
+    v.el.innerHTML = '<div class="page-head"><h1 class="page-title">Canais ao vivo</h1>' +
+      '<input class="text-input f lv-q" id="lv-q" data-key="lv:q" type="search" autocomplete="off" spellcheck="false" placeholder="Procurar canal ou programa que está passando">' +
+      '<div id="lv-chips"></div><div class="count" id="lv-count"></div></div>' +
       '<div class="scroller v"><div class="grid" data-memory id="lv-grid"></div></div>';
+    function query() { var i = $('#lv-q', v.el); return i ? norm(i.value).trim() : ''; }
+    function matches(ch, q) {
+      if (norm(ch.name).indexOf(q) !== -1) return true;
+      var nn = nowNext(ch.id);
+      return !!(nn && nn.now && norm(nn.now.t).indexOf(q) !== -1);
+    }
     function base() {
-      return channels().filter(function (ch) { return inCountry(ch, sel.country) && (!sel.off || ch.official); });
+      var q = query();
+      // com busca, procura em todos os países
+      return channels().filter(function (ch) {
+        if (q.length >= 2) return matches(ch, q) && (!sel.off || ch.official);
+        return inCountry(ch, sel.country) && (!sel.off || ch.official);
+      });
     }
     function chips() {
       var list = base();
@@ -700,7 +715,7 @@
       });
       setLiveContext('aovivo', list);
       var shown = list.slice(0, MAX);
-      $('#lv-count', v.el).textContent = plural(list.length, 'canal', 'canais') + ', ' + list.filter(function (c) { return c.online; }).length + ' confirmados online' +
+      $('#lv-count', v.el).textContent = (query().length >= 2 ? 'Busca em todos os países: ' : '') + plural(list.length, 'canal', 'canais') + ', ' + list.filter(function (c) { return c.online; }).length + ' confirmados online' +
         (list.length > MAX ? '. Mostrando os ' + MAX + ' primeiros: escolha um país ou use a Busca.' : '');
       $('#lv-grid', v.el).innerHTML = shown.length ? shown.map(function (c) { return channelCard(c, 'aovivo'); }).join('') :
         emptyState('Nenhum canal com esses filtros', 'Escolha outro país, categoria ou qualidade.');
@@ -727,6 +742,8 @@
     }
     chips(); grid();
     v.refresh = grid;
+    var qTimer;
+    $('#lv-q', v.el).addEventListener('input', function () { clearTimeout(qTimer); qTimer = setTimeout(function () { chips(); grid(); }, 150); });
     v.el.addEventListener('click', function (e) {
       var a = e.target.closest('[data-act]');
       if (a && a.getAttribute('data-act') === 'country') { pickCountry(); return; }
@@ -735,6 +752,83 @@
       if (!b) return;
       sel[b.getAttribute('data-sel')] = b.getAttribute('data-val');
       chips(); grid(); refocus(v, b.getAttribute('data-key'));
+    });
+  }
+
+  // ---------- Guia de programação (grade do dia) ----------
+  var GD_REM_PER_MIN = 0.2; // 30 min = 6rem
+  function fmtHM(unix) { var d = new Date(unix * 1000); return ('0' + d.getHours()).slice(-2) + ':' + ('0' + d.getMinutes()).slice(-2); }
+  function viewGuide(v) {
+    var sel = { country: homeCountry() };
+    var now = Math.floor(Date.now() / 1000);
+    var start = Math.floor((now - 1800) / 1800) * 1800, end = start + 12 * 3600;
+    var x = function (t) { return (Math.max(t, start) - start) / 60 * GD_REM_PER_MIN; };
+    function rows() {
+      return channels().filter(function (ch) {
+        var p = EPG[ch.id];
+        if (!p || !p.length) return false;
+        if (sel.country === 'fav') return isFav('live:' + ch.id);
+        return inCountry(ch, sel.country);
+      });
+    }
+    function chip(val, label) { return '<button class="chip f' + (sel.country === val ? ' on' : '') + '" data-key="gd:c:' + val + '" data-gc="' + val + '">' + label + '</button>'; }
+    function draw() {
+      now = Math.floor(Date.now() / 1000);
+      var list = rows(), width = x(end), times = '', t, firstNow = null;
+      for (t = start; t < end; t += 1800) times += '<span class="gd-time" style="left:' + x(t) + 'rem">' + fmtHM(t) + '</span>';
+      var body = list.map(function (ch) {
+        var blocks = EPG[ch.id].map(function (p, i) {
+          if (p.e <= start || p.s >= end) return '';
+          var isNow = p.s <= now && p.e > now, past = p.e <= now;
+          var key = 'gd:' + ch.id + ':' + i;
+          if (isNow && !firstNow) firstNow = key;
+          var w = Math.max(x(p.e) - x(p.s), 1.2);
+          return '<button class="gd-prog f' + (isNow ? ' is-now' : past ? ' is-past' : '') + '" data-key="' + esc(key) + '" data-ch="' + esc(ch.id) + '" data-i="' + i + '" style="left:' + x(p.s) + 'rem;width:' + w + 'rem">' +
+            '<b>' + esc(p.t) + '</b><small>' + fmtHM(p.s) + ' – ' + fmtHM(p.e) + '</small></button>';
+        }).join('');
+        return '<div class="gd-row"><div class="gd-name">' + (ch.logo ? '<img src="' + esc(ch.logo) + '" alt="" loading="lazy" onerror="this.remove()">' : '') + '<span>' + esc(ch.name) + '</span></div>' +
+          '<div class="gd-track" style="width:' + width + 'rem">' + blocks + '</div></div>';
+      }).join('');
+      v.el.innerHTML = '<div class="page-head"><h1 class="page-title">Guia de programação</h1>' +
+        '<div class="chips" data-memory>' + chip('pt', '🇧🇷 Brasil e em português') + chip('todos', 'Todos os países') + chip('fav', 'Favoritos') + '</div>' +
+        '<p class="count">' + plural(list.length, 'canal', 'canais') + ' com guia · das ' + fmtHM(start) + ' às ' + fmtHM(end) + '. OK num programa no ar abre o canal; nos outros, mostra os detalhes.</p></div>' +
+        (list.length ? '<div class="gd-scroll" id="gd-scroll"><div class="gd-inner">' +
+          '<div class="gd-head"><div class="gd-name"></div><div class="gd-times" style="width:' + width + 'rem">' + times + '</div></div>' + body +
+          '<div class="gd-now" style="left:calc(var(--gd-names) + ' + x(now) + 'rem)"></div></div></div>'
+          : emptyState('Nenhum canal com guia aqui', 'Escolha outra opção acima. O guia cobre os canais que têm programação publicada.'));
+      v.lastKey = firstNow || v.lastKey;
+      var sc = $('#gd-scroll', v.el);
+      if (sc) {
+        var remPx = parseFloat(getComputedStyle(document.documentElement).fontSize) || 16;
+        sc.scrollLeft = Math.max(0, (x(now) - 6) * remPx);
+      }
+    }
+    function details(ch, p) {
+      var html = '<h2>' + esc(p.t) + '</h2><p class="pin-note">' + esc(ch.name) + ' · ' + fmtHM(p.s) + ' às ' + fmtHM(p.e) + '</p>' +
+        (p.d ? '<p class="gd-desc">' + esc(p.d) + '</p>' : '') +
+        '<div class="btn-row"><button class="btn primary f" data-key="gd:go" data-gd="go">Ir para o canal</button><button class="btn f" data-key="gd:close" data-gd="close">Fechar</button></div>';
+      openModal(html, function (k) { if (k === 'back') { closeModal(); return true; } return false; }, function (e) {
+        var b = e.target.closest('[data-gd]');
+        if (!b) return;
+        closeModal();
+        if (b.getAttribute('data-gd') === 'go') watch(ch);
+      });
+    }
+    function watch(ch) {
+      P.liveList = rows().map(function (c) { return c.id; });
+      location.hash = '#/play/live/' + encodeURIComponent(ch.id);
+    }
+    draw();
+    v.refresh = function () { var k = v.lastKey; draw(); if (k) v.lastKey = k; };
+    v.el.addEventListener('click', function (e) {
+      var c = e.target.closest('[data-gc]');
+      if (c) { sel.country = c.getAttribute('data-gc'); v.lastKey = null; draw(); refocus(v, 'gd:c:' + sel.country); return; }
+      var b = e.target.closest('.gd-prog');
+      if (!b) return;
+      var ch = idx.live[b.getAttribute('data-ch')], p = ch && EPG[ch.id][+b.getAttribute('data-i')];
+      if (!p) return;
+      var t = Math.floor(Date.now() / 1000);
+      if (p.s <= t && p.e > t) watch(ch); else details(ch, p);
     });
   }
 
@@ -1049,6 +1143,7 @@
         '<section class="cfg"><h2 class="row-title">Fontes (administrador)</h2><p class="count">Listas de canais, guias de programação, canais com problema e o registro de falhas. As mudanças valem para todos os aparelhos.</p>' +
         '<div class="btn-row" data-memory><button class="btn f" data-key="cfg:fontes" data-go="#/fontes">Abrir Fontes</button></div></section>' +
         '<section class="cfg"><h2 class="row-title">Reprodução</h2><div class="chips" data-memory>' +
+        toggle('cfg:fs', 'fs', prefs.fullscreen !== false, 'Abrir o player em tela cheia') +
         toggle('cfg:subs', 'subs', prefs.subs, 'Legenda em português ligada') +
         toggle('cfg:app', 'app', prefs.showAppOnly, 'Mostrar canais que só abrem no app') +
         toggle('cfg:low', 'low', prefs.vodQuality === 'low', 'Filmes em qualidade econômica (internet lenta)') + '</div></section>' +
@@ -1072,6 +1167,7 @@
         if (profiles.some(function (p) { return p.kids; })) { toast('Há perfil infantil: o PIN precisa continuar'); return; }
         store.del('ftv.pin'); profiles.forEach(function (p) { p.locked = false; }); saveProfiles(); toast('PIN removido'); draw('cfg:pin');
       } else if (a === 'subs') { prefs.subs = !prefs.subs; savePrefs(); draw('cfg:subs'); }
+      else if (a === 'fs') { prefs.fullscreen = prefs.fullscreen === false; savePrefs(); draw('cfg:fs'); }
       else if (a === 'app') { prefs.showAppOnly = !prefs.showAppOnly; savePrefs(); invalidate('#/'); draw('cfg:app'); }
       else if (a === 'low') { prefs.vodQuality = prefs.vodQuality === 'low' ? 'high' : 'low'; savePrefs(); draw('cfg:low'); }
       else if (a === 'wipe') {
@@ -1457,7 +1553,7 @@
     return null;
   }
 
-  var ROOTS = ['#/inicio', '#/aovivo', '#/filmes', '#/series', '#/favoritos', '#/historico', '#/buscar', '#/config'];
+  var ROOTS = ['#/inicio', '#/aovivo', '#/guia', '#/filmes', '#/series', '#/favoritos', '#/historico', '#/buscar', '#/config'];
   function goBack() {
     var h = location.hash || '#/inicio';
     if (h === '#/inicio' || h === '#/perfis') return;
@@ -1636,7 +1732,17 @@
     yt.blur();
   }
 
+  /** Tela cheia do app inteiro (o navegador só deixa logo depois de um clique ou tecla). */
+  function enterFullscreen() {
+    if (prefs.fullscreen === false) return;
+    var d = document, el = d.documentElement;
+    if (d.fullscreenElement || d.webkitFullscreenElement) return;
+    var fn = el.requestFullscreen || el.webkitRequestFullscreen;
+    if (!fn) return;
+    try { var r = fn.call(el); if (r && r.catch) r.catch(function () { /* recusado: segue na janela */ }); } catch (e) { /* sem suporte */ }
+  }
   function openPlayer(kind, id, fromStart) {
+    enterFullscreen();
     if (P.open) stopPlayback(true);
     P.open = true; P.kind = kind; P.cues = []; P.cueIdx = 0; P.menuOpen = false; P.useLow = prefs.vodQuality === 'low';
     playerEl.hidden = false;
@@ -1922,6 +2028,7 @@
       case 'config': if (me.kids) { location.replace('#/inicio'); return; } guarded(viewConfig); break;
       case 'fontes': if (me.kids) { location.replace('#/inicio'); return; } guarded(viewFontes); break;
       case 'aovivo': show(function (v) { viewLive(v, arg); }); break;
+      case 'guia': show(viewGuide); break;
       case 'filmes': show(function (v) { viewMovies(v, arg); }); break;
       case 'series': show(viewSeries); break;
       case 'favoritos': show(viewFavs); break;
@@ -1938,7 +2045,11 @@
   function goBackSafe() { if (history.length > 1) history.back(); else location.replace('#/inicio'); }
   window.addEventListener('hashchange', route);
 
+  function registerSw() {
+    if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js').catch(function () { /* opcional */ });
+  }
   function boot() {
+    registerSw();
     Promise.all([loadCatalog(), loadEpg()]).then(function () {
       var cur = profileById(store.get('ftv.current', null));
       if (cur && !cur.locked) useProfile(cur);

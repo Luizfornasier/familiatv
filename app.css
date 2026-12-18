@@ -24,7 +24,8 @@
 
   --gap: 1rem;
   --pad: 2.4rem;        /* margem segura da TV */
-  --rail: 5.2rem;       /* menu recolhido */
+  --rail: 6.2rem;       /* menu recolhido (ícone + nome) */
+  --gd-names: 13rem;    /* coluna dos canais no Guia */
   --card-w: 13.5rem;
   --radius: 6px;
 }
@@ -42,27 +43,34 @@ button { font: inherit; color: inherit; cursor: pointer; }
 .menu {
   position: fixed; top: 0; bottom: 0; left: 0; z-index: 6; width: var(--rail);
   background: #0b1524; border-right: 1px solid var(--line);
-  padding: 1.4rem 0.7rem; overflow: hidden;
+  padding: 1rem 0.4rem; overflow-x: hidden; overflow-y: auto; scrollbar-width: none;
   transition: width 0.18s ease-out, box-shadow 0.18s;
 }
 body.menu-open .menu { width: 17rem; box-shadow: 1.5rem 0 3rem rgba(0, 0, 0, 0.55); }
 body.no-menu .menu { display: none; }
-.menu-head { display: flex; align-items: center; height: 3rem; margin: 0 0 1.4rem 0.35rem; white-space: nowrap; }
+.menu::-webkit-scrollbar { display: none; }
+.menu-head { display: flex; align-items: center; height: 3rem; margin: 0 0 0.8rem 1.4rem; white-space: nowrap; }
+body.menu-open .menu-head { margin-left: 0.7rem; }
 .menu-who { margin-left: 0.8rem; opacity: 0; transition: opacity 0.15s; }
 .menu-who b { display: block; font-size: 1rem; }
 .menu-who span { display: block; font-family: var(--display); font-weight: 800; color: var(--focus); font-size: 1.1rem; line-height: 1; }
 body.menu-open .menu-who { opacity: 1; }
 .mi {
-  display: flex; align-items: center; height: 3rem; padding: 0 0.95rem; margin-bottom: 0.3rem;
+  display: flex; flex-direction: column; align-items: center; justify-content: center; height: 2.85rem; padding: 0 0.2rem; margin-bottom: 0.15rem;
   border-radius: var(--radius); color: var(--muted); text-decoration: none; white-space: nowrap; position: relative;
 }
-.mi svg { flex: 0 0 auto; width: 1.6rem; height: 1.6rem; }
-.mi span { margin-left: 1.1rem; font-size: 1.05rem; opacity: 0; transition: opacity 0.15s; }
-body.menu-open .mi span { opacity: 1; }
+.mi svg { flex: 0 0 auto; width: 1.45rem; height: 1.45rem; }
+.mi .lbl { margin-top: 0.2rem; font-size: 0.68rem; line-height: 1.1; max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
+.mi .full { display: none; }
+body.menu-open .mi { flex-direction: row; justify-content: flex-start; padding: 0 0.95rem; }
+body.menu-open .mi .lbl { display: none; }
+body.menu-open .mi .full { display: inline; margin-left: 1.1rem; font-size: 1.05rem; }
 .mi.is-current { color: var(--text); }
-.mi.is-current::before { content: ''; position: absolute; left: -0.7rem; top: 0.6rem; bottom: 0.6rem; width: 0.25rem; border-radius: 0 3px 3px 0; background: var(--focus); }
+.mi.is-current::before { content: ''; position: absolute; left: -0.4rem; top: 0.6rem; bottom: 0.6rem; width: 0.25rem; border-radius: 0 3px 3px 0; background: var(--focus); }
 .mi:focus { background: var(--focus); color: var(--bg); }
 .mi:focus span { font-weight: 700; }
+.mi.is-current .lbl { color: var(--focus); }
+.mi:focus .lbl { color: var(--bg); }
 
 /* ---------- área principal ---------- */
 .view { position: absolute; top: 0; right: 0; bottom: 0; left: var(--rail); }
@@ -285,9 +293,10 @@ body.no-menu .view { left: 0; }
 
 /* ---------- telas estreitas (celular / janela pequena) ---------- */
 @media (max-aspect-ratio: 4/3) {
-  :root { --pad: 1rem; --card-w: 10rem; --rail: 3.6rem; }
-  .menu { padding: 1rem 0.3rem; }
-  .mi { padding: 0 0.6rem; }
+  :root { --pad: 1rem; --card-w: 10rem; --rail: 4.4rem; --gd-names: 8rem; }
+  .menu { padding: 1rem 0.2rem; }
+  .mi .lbl { font-size: 0.58rem; }
+  .menu-head { margin-left: 0.7rem; }
   .hero { height: auto; min-height: 0; padding-bottom: 1rem; }
   .hero-art { width: 100%; opacity: 0.35; }
   .hero-art.is-logo { display: none; }
@@ -320,3 +329,30 @@ body.no-menu .view { left: 0; }
 .fx-form { border: 1px solid var(--focus); border-radius: .6rem; padding: .8rem 1rem; margin-bottom: 1rem; }
 .fx-cuts { margin: .4rem 0 0; padding-left: 1.1rem; font-size: .85rem; color: var(--muted); max-height: 18rem; overflow-y: auto; }
 .fx-cuts li span { color: var(--danger); }
+
+/* ---------- busca do Ao vivo ---------- */
+.lv-q { display: block; width: 100%; max-width: 34rem; margin: 0.2rem 0 0.6rem; }
+
+/* ---------- Guia de programação ---------- */
+.gd-scroll { flex: 1 1 auto; overflow: auto; margin: 0 0 0 var(--pad); scrollbar-width: thin; }
+.gd-inner { position: relative; display: inline-block; min-width: 100%; padding-bottom: 2rem; }
+.gd-head, .gd-row { display: flex; }
+.gd-head { position: sticky; top: 0; z-index: 3; background: var(--bg); height: 2rem; }
+.gd-name { position: sticky; left: 0; z-index: 2; flex: 0 0 var(--gd-names); width: var(--gd-names); display: flex; align-items: center;
+  padding: 0 0.6rem; background: var(--bg); border-right: 1px solid var(--line); font-weight: 700; font-size: 0.9rem; overflow: hidden; }
+.gd-name img { width: 2.2rem; height: 1.6rem; object-fit: contain; margin-right: 0.5rem; flex: 0 0 auto; }
+.gd-name span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.gd-times { position: relative; flex: 0 0 auto; }
+.gd-time { position: absolute; top: 0.4rem; font-size: 0.8rem; color: var(--muted); padding-left: 0.3rem; border-left: 1px solid var(--line); }
+.gd-row { height: 3.6rem; border-bottom: 1px solid var(--line); }
+.gd-track { position: relative; flex: 0 0 auto; }
+.gd-prog { position: absolute; top: 0.3rem; bottom: 0.3rem; padding: 0.25rem 0.5rem; text-align: left; overflow: hidden;
+  background: var(--surface); border: 1px solid var(--line); border-radius: 0.4rem; color: var(--text); font: inherit; cursor: pointer; }
+.gd-prog b { display: block; font-size: 0.85rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.gd-prog small { display: block; font-size: 0.72rem; color: var(--muted); white-space: nowrap; }
+.gd-prog.is-now { background: var(--surface-2); border-color: var(--focus); }
+.gd-prog.is-past { opacity: 0.5; }
+.gd-prog:focus { background: var(--focus); color: var(--bg); border-color: var(--focus); outline: none; z-index: 1; }
+.gd-prog:focus small { color: var(--bg); }
+.gd-now { position: absolute; top: 0; bottom: 0; width: 2px; background: var(--live); z-index: 1; pointer-events: none; }
+.gd-desc { color: var(--muted); max-width: 40rem; margin: 0.4rem 0 1rem; }
