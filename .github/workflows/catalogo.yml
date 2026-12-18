@@ -69,7 +69,11 @@ jobs:
             echo "Nada mudou no catálogo."
           else
             git commit -m "Catálogo atualizado em $(date -u +%Y-%m-%d)"
-            git push
+            # se alguém enviou código enquanto o robô rodava, junta antes de enviar
+            for i in 1 2 3; do
+              git pull --rebase origin main && git push && break
+              sleep 5
+            done
           fi
 
       - name: Limpar arquivos de trabalho (não vão para o site)

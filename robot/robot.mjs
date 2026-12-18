@@ -759,6 +759,7 @@ async function main() {
         await subsFromTranslation(entries, state);
         vod = assemble(entries, state);
         await enrichTmdb(vod.movies, vod.series, state);
+        keepPublicDomain(vod);
         vod.genres = genreList(vod.movies, vod.series);
       } else {
         log('Archive: nenhum item obtido; mantendo filmes e séries anteriores.');
@@ -774,6 +775,24 @@ async function main() {
   if (ONLY.includes('epg')) await buildEpg();
   const withSub = catalog.movies.filter((m) => m.sub).length + catalog.series.reduce((s, x) => s + x.episodes.filter((e) => e.sub).length, 0);
   log(`Pronto: ${live.channels.length} canais, ${catalog.movies.length} filmes, ${catalog.series.length} séries, ${withSub} vídeos com legenda PT.`);
+}
+
+/** Mantém só o que já está em domínio público pela lei brasileira (70 anos após o lançamento). */
+function keepPublicDomain(vod) {
+  const maxYear = new Date().getFullYear() - (config.publicDomainYears || 70) - 1;
+  const yearOf = (x, fallback) => x.year || (x.tmdb && x.tmdb.year) || fallback || null;
+  const ok = (y) => !!y && y <= maxYear;
+  const before = { m: vod.movies.length, s: vod.series.length };
+  vod.movies = vod.movies.filter((m) => ok(yearOf(m)));
+  vod.series = vod.series
+    .map((s) => {
+      const sy = s.tmdb && s.tmdb.year;
+      // série: vale o ano do episódio; sem ano, vale o ano de estreia da série no TMDB
+      const episodes = s.episodes.filter((e) => ok(e.year && (!sy || e.year >= sy) ? e.year : sy));
+      return { ...s, episodes };
+    })
+    .filter((s) => s.episodes.length);
+  log(`Domínio público (até ${maxYear}): ${vod.movies.length} de ${before.m} filmes e ${vod.series.length} de ${before.s} séries ficam no catálogo.`);
 }
 
 /** Gêneros do TMDB, do mais comum ao menos comum. */

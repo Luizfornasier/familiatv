@@ -51,8 +51,14 @@ export default {
     { id: 'classic_tv', label: 'Séries clássicas', type: 'series', max: 300 },
   ],
 
-  // Busca extra por filmes em português dentro das coleções acima.
-  portugueseRow: { label: 'Em português', max: 60 },
+  // Busca extra por títulos marcados como português. Desligada: no Archive ela traz quase só
+  // envios de usuários com filmes e séries protegidos (dublagens recentes, novelas, séries dos anos 80).
+  portugueseRow: null,
+
+  // Regra de domínio público (Lei 9.610/98, art. 44): obra audiovisual fica livre 70 anos
+  // depois de 1º de janeiro do ano seguinte ao lançamento. Em 2026, entra o que saiu até 1955.
+  // Título sem ano conhecido fica de fora (o ano do TMDB é usado quando houver).
+  publicDomainYears: 70,
 
   // Rever os dados de um filme a cada N dias (o resto vem do cache).
   metadataRefreshDays: 30,
