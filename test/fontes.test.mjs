@@ -126,3 +126,17 @@ test('readBodyCapped devolve o corpo inteiro quando cabe', async () => {
   assert.equal(buf.toString(), '#EXTM3U\nok');
   s.close();
 });
+
+import { execFileSync } from 'node:child_process';
+test('conferir.mjs barra catálogo quebrado e aceita catálogo bom', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'ftv-'));
+  const run = () => { try { execFileSync('node', [join(process.cwd(), 'robot/conferir.mjs'), dir], { stdio: 'pipe' }); return 0; } catch (e) { return e.status; } };
+  await writeFile(join(dir, 'catalog.json'), '{"live":{"channels":[]}}');
+  await writeFile(join(dir, 'epg.json'), '{"programs":{}}');
+  assert.equal(run(), 0);
+  await writeFile(join(dir, 'catalog.json'), '<<<<<<< HEAD\n{"live":{}}');
+  assert.equal(run(), 1);
+  await writeFile(join(dir, 'catalog.json'), '{"live":{"channels":[]}}');
+  await writeFile(join(dir, 'fontes-status.json'), '{"m3u": ');
+  assert.equal(run(), 1);
+});
