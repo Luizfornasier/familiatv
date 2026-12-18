@@ -1,9 +1,12 @@
 // FamiliaTV — Worker: entrega o app (arquivos estáticos), a API e roda a fila de importação pelo cron.
 import { json, fail, HttpError } from './lib/http.js';
+import { postDevice, getCatalog } from './api/public.js';
 
 /** Rotas: [método, padrão, função(request, env, ctx, params)] */
 const routes = [
   ['GET', /^\/api\/health$/, () => json({ ok: true })],
+  ['POST', /^\/api\/device$/, postDevice],
+  ['GET', /^\/api\/catalog$/, getCatalog],
 ];
 
 async function handleApi(request, env, ctx, url) {
