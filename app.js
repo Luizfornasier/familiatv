@@ -346,23 +346,6 @@
     return '<div class="avatar ' + (cls || '') + '" style="background:' + esc(p.color || COLORS[0]) + '">' + esc((p.name || '?').trim().charAt(0).toUpperCase()) + '</div>';
   }
 
-  // streamings gratuitos e legais que não dão para embutir: viram atalhos
-  var SITES = [
-    { id: 'telabrasil', name: 'Tela Brasil', url: 'https://www.gov.br/pt-br/servicos/assistir-a-obras-audiovisuais-brasileiras-na-plataforma-tela-brasil', desc: 'Streaming público do Ministério da Cultura: centenas de filmes e séries brasileiros. Entra com a conta gov.br.' },
-    { id: 'wikiflix', name: 'WikiFlix', url: 'https://wikiflix.toolforge.org/', desc: 'Mais de 4 mil filmes em domínio público, organizados pela comunidade da Wikipédia.' },
-    { id: 'spcine', name: 'Spcine Play', url: 'https://www.spcineplay.com.br/', desc: 'Streaming público da Prefeitura de São Paulo, com cinema brasileiro. Tem app para TV.' },
-    { id: 'icplay', name: 'Itaú Cultural Play', url: 'https://www.itauculturalplay.com.br', desc: 'Cinema e séries brasileiros grátis. Tem app para Android TV.' },
-    { id: 'sesc', name: 'Sesc Digital', url: 'https://sesc.digital/', desc: 'Filmes, shows e documentários do Sesc, grátis.' },
-    { id: 'libreflix', name: 'Libreflix', url: 'https://libreflix.org', desc: 'Filmes e séries independentes com licença livre para exibição.' },
-    { id: 'pluto', name: 'Pluto TV', url: 'https://pluto.tv/pt/', desc: 'Canais e filmes grátis com anúncios, inclusive de marcas da TV paga (MTV, Nickelodeon, Comedy Central).' },
-    { id: 'plex', name: 'Plex', url: 'https://watch.plex.tv/', desc: 'Filmes e canais ao vivo grátis com anúncios.' }
-  ];
-  function siteCard(x) {
-    return '<div class="card site f" tabindex="0" data-key="site:' + esc(x.id) + '" data-site="' + esc(x.id) + '">' +
-      '<div class="frame"><div class="site-name">' + esc(x.name) + '</div></div>' +
-      '<div class="label">' + esc(x.name) + '</div><div class="sublabel">' + esc(x.desc) + '</div></div>';
-  }
-
   // contexto de canais para trocar com ↑/↓ no player
   var liveContexts = {};
   function setLiveContext(name, list) { liveContexts[name] = list.map(function (c) { return c.id; }); }
@@ -379,19 +362,18 @@
     historico: '<circle cx="12" cy="12" r="8"/><path d="M12 8v4l3 2"/>',
     buscar: '<circle cx="11" cy="11" r="6"/><path d="M20 20l-4.5-4.5"/>',
     config: '<circle cx="12" cy="12" r="3"/><path d="M12 3v3M12 18v3M3 12h3M18 12h3M5.6 5.6l2.1 2.1M16.3 16.3l2.1 2.1M5.6 18.4l2.1-2.1M16.3 7.7l2.1-2.1"/>',
-    perfis: '<circle cx="12" cy="8" r="4"/><path d="M4 21a8 8 0 0 1 16 0"/>',
-    sites: '<circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3a14 14 0 0 1 0 18M12 3a14 14 0 0 0 0 18"/>'
+    perfis: '<circle cx="12" cy="8" r="4"/><path d="M4 21a8 8 0 0 1 16 0"/>'
   };
   var MENU = [
     ['inicio', 'Início'], ['aovivo', 'Canais ao vivo'], ['filmes', 'Filmes'], ['series', 'Séries'],
-    ['sites', 'Streamings grátis'], ['favoritos', 'Favoritos'], ['historico', 'Histórico'], ['buscar', 'Busca'], ['config', 'Configurações'], ['perfis', 'Trocar perfil']
+    ['favoritos', 'Favoritos'], ['historico', 'Histórico'], ['buscar', 'Busca'], ['config', 'Configurações'], ['perfis', 'Trocar perfil']
   ];
   function icon(name) {
     return '<svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">' + ICON[name] + '</svg>';
   }
   function renderMenu() {
     if (!me) return;
-    $('#tabs').innerHTML = MENU.filter(function (m) { return !(me.kids && (m[0] === 'config' || m[0] === 'sites')); }).map(function (m) {
+    $('#tabs').innerHTML = MENU.filter(function (m) { return !(me.kids && m[0] === 'config'); }).map(function (m) {
       return '<a class="mi f" tabindex="0" data-key="m:' + m[0] + '" data-go="#/' + m[0] + '">' + icon(m[0]) + '<span>' + m[1] + '</span></a>';
     }).join('');
     $('#menu-avatar').outerHTML = '<div class="avatar sm" id="menu-avatar" style="background:' + esc(me.color) + '">' + esc(me.name.charAt(0).toUpperCase()) + '</div>';
@@ -615,7 +597,6 @@
             (list.length > 24 ? moreCard('#/filmes/' + encodeURIComponent('c:' + c.id), list.length) : ''));
         }
       });
-      if (!me.kids) html += row('Streamings grátis', SITES.map(siteCard).join(''), 'abrem o site de cada serviço');
       $('#home-rows', v.el).innerHTML = html || emptyState('Nada por aqui ainda', me.kids
         ? 'Ainda não há canais ou desenhos liberados para o perfil infantil.' : 'O catálogo está vazio. Veja o guia de instalação para rodar o robô.');
     }
@@ -654,10 +635,6 @@
       if (kind === 'series') meta.push(plural(x.episodes.length, 'episódio', 'episódios'));
       if (genresOf(x).length) meta.push(esc(genresOf(x).slice(0, 2).join(', ')));
       meta.push(kind === 'movie' ? subBadge(x) : (seriesHasPt(x) ? '<span class="badge sub">Legenda PT</span>' : ''));
-    } else if (kind === 'site') {
-      var site = SITES.filter(function (x) { return x.id === id; })[0];
-      if (!site) return;
-      h = site.name; desc = site.desc; meta.push('Abre o site do serviço');
     } else if (kind === 'live' && idx.live[id]) {
       var c = idx.live[id];
       h = c.name; img = c.logo; isLogo = true;
@@ -749,13 +726,6 @@
       sel[b.getAttribute('data-sel')] = b.getAttribute('data-val');
       chips(); grid(); refocus(v, b.getAttribute('data-key'));
     });
-  }
-
-  // ---------- Streamings grátis ----------
-  function viewSites(v) {
-    v.el.innerHTML = '<div class="page-head"><h1 class="page-title">Streamings grátis</h1>' +
-      '<p class="count">Serviços gratuitos e legais que têm o próprio player. O FamiliaTV abre o site; para voltar, use o Voltar do controle. Vários também têm app para TV box.</p></div>' +
-      '<div class="scroller v"><div class="grid sites" data-memory>' + SITES.map(siteCard).join('') + '</div></div>';
   }
 
   // ---------- Filmes ----------
@@ -1432,7 +1402,7 @@
     return null;
   }
 
-  var ROOTS = ['#/inicio', '#/aovivo', '#/filmes', '#/series', '#/sites', '#/favoritos', '#/historico', '#/buscar', '#/config'];
+  var ROOTS = ['#/inicio', '#/aovivo', '#/filmes', '#/series', '#/favoritos', '#/historico', '#/buscar', '#/config'];
   function goBack() {
     var h = location.hash || '#/inicio';
     if (h === '#/inicio' || h === '#/perfis') return;
@@ -1463,12 +1433,6 @@
       var ctx = t.getAttribute('data-ctx');
       P.liveList = liveContexts[ctx] || channels().map(function (c) { return c.id; });
       location.hash = '#/play/live/' + encodeURIComponent(t.getAttribute('data-live'));
-      return;
-    }
-    var st = e.target.closest('[data-site]');
-    if (st) {
-      var site = SITES.filter(function (x) { return x.id === st.getAttribute('data-site'); })[0];
-      if (site) { toast('Abrindo ' + site.name + '…'); setTimeout(function () { location.href = site.url; }, 300); }
       return;
     }
     var g = e.target.closest('[data-go]');
@@ -1903,7 +1867,6 @@
       case 'config': if (me.kids) { location.replace('#/inicio'); return; } guarded(viewConfig); break;
       case 'fontes': if (me.kids) { location.replace('#/inicio'); return; } guarded(viewFontes); break;
       case 'aovivo': show(function (v) { viewLive(v, arg); }); break;
-      case 'sites': if (me.kids) { location.replace('#/inicio'); return; } show(viewSites); break;
       case 'filmes': show(function (v) { viewMovies(v, arg); }); break;
       case 'series': show(viewSeries); break;
       case 'favoritos': show(viewFavs); break;

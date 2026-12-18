@@ -4,7 +4,7 @@ A central de TV da casa: **canais abertos ao vivo** com guia de programação, *
 
 - Sem login e sem e-mail: cada pessoa escolhe o próprio nome.
 - Sem servidor e sem custo: um robô roda de graça no GitHub uma vez por dia e o app fica hospedado no GitHub Pages.
-- Só conteúdo aberto: a lista mundial do iptv-org (a mesma do `index.m3u`, sem os canais de TV por assinatura), a lista Free-TV, lives oficiais das emissoras no YouTube, filmes em domínio público do Internet Archive e do Wikidata/WikiFlix, e atalhos para streamings gratuitos (Tela Brasil, Spcine Play, Itaú Cultural Play, Sesc Digital, Libreflix, Pluto TV, Plex).
+- Só conteúdo aberto: a lista mundial do iptv-org (a mesma do `index.m3u`, sem os canais de TV por assinatura), a lista Free-TV, lives oficiais das emissoras no YouTube, filmes em domínio público do Internet Archive e do Wikidata/WikiFlix.
 - **TV paga pelo caminho legal:** canais gratuitos oficiais (Pluto TV, Samsung TV Plus, Plex e outros, com anúncios) levam o selo *Grátis oficial* e têm fileira própria.
 
 A arquitetura completa está no documento *FamiliaTV — arquitetura e guia técnico*.
