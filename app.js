@@ -161,6 +161,7 @@
 
   // o que o perfil pode ver
   function liveOk(ch) {
+    if (ch.hidden) return false; // nenhum link funcionando no último teste (o administrador vê em Fontes)
     if (!prefs.showAppOnly && !webStreams(ch).length) return false;
     if (me && me.kids && !ch.kids) return false;
     return !ch.categories.some(function (c) { return blocked['cat:' + c]; });
@@ -1065,6 +1066,8 @@
         profiles.map(function (p) { return '<button class="btn f" data-key="cfg:p:' + esc(p.id) + '" data-go="#/perfil/' + encodeURIComponent(p.id) + '">' + avatarHtml(p, 'xs') + esc(p.name) + (p.kids ? ' (infantil)' : '') + '</button>'; }).join('') +
         '<button class="btn f" data-key="cfg:new" data-go="#/perfil/novo">+ Novo perfil</button></div>' +
         '<p class="count">Em cada perfil dá para esconder categorias de canal, coleções e gêneros.</p></section>' +
+        '<section class="cfg"><h2 class="row-title">Fontes (administrador)</h2><p class="count">Listas de canais, guias de programação, canais com problema e o registro de falhas. As mudanças valem para todos os aparelhos.</p>' +
+        '<div class="btn-row" data-memory><button class="btn f" data-key="cfg:fontes" data-go="#/fontes">Abrir Fontes</button></div></section>' +
         '<section class="cfg"><h2 class="row-title">Reprodução</h2><div class="chips" data-memory>' +
         toggle('cfg:subs', 'subs', prefs.subs, 'Legenda em português ligada') +
         toggle('cfg:app', 'app', prefs.showAppOnly, 'Mostrar canais que só abrem no app') +
@@ -1098,6 +1101,266 @@
         location.reload();
       }
     });
+  }
+
+  // ====================================================================
+  // Fontes (administrador): fontes.json no GitHub + registro do robô
+  // ====================================================================
+  var GH_REPO = 'Luizfornasier/familiatv';
+  function ghApi() { return store.get('ftv.ghApi', 'https://api.github.com'); }
+  function ghToken() { return store.get('ftv.ghToken', ''); }
+  /** Chama a API do GitHub. Resolve com { status, data }. */
+  function gh(method, path, body) {
+    var opt = { method: method, cache: 'no-store', headers: { Accept: 'application/vnd.github+json', Authorization: 'Bearer ' + ghToken() } };
+    if (body) { opt.headers['Content-Type'] = 'application/json'; opt.body = JSON.stringify(body); }
+    return fetch(ghApi() + '/repos/' + GH_REPO + path, opt).then(function (r) {
+      return r.text().then(function (t) { var d = null; try { d = t ? JSON.parse(t) : null; } catch (e) { d = null; } return { status: r.status, data: d }; });
+    }, function () { return { status: 0, data: null }; });
+  }
+  function b64encode(str) { return btoa(unescape(encodeURIComponent(str))); }
+  function b64decode(b64) { return decodeURIComponent(escape(atob(String(b64 || '').replace(/\s/g, '')))); }
+  function emptyFontes() { return { m3u: [], epg: [], channels: {} }; }
+  /** Lê fontes.json do GitHub: { ok, data, sha, status } */
+  function readFontes() {
+    return gh('GET', '/contents/fontes.json?ref=main').then(function (r) {
+      if (r.status === 404) return { ok: true, data: emptyFontes(), sha: null, status: 404 };
+      if (r.status !== 200 || !r.data) return { ok: false, status: r.status };
+      var data;
+      try { data = JSON.parse(b64decode(r.data.content)); } catch (e) { data = emptyFontes(); }
+      data.m3u = data.m3u || []; data.epg = data.epg || []; data.channels = data.channels || {};
+      return { ok: true, data: data, sha: r.data.sha, status: 200 };
+    });
+  }
+  /** Aplica a mudança e grava; se outro aparelho mexeu antes (409/422), relê e tenta de novo uma vez. */
+  function commitFontes(current, msg, mutate) {
+    function put(base) {
+      var next = JSON.parse(JSON.stringify(base.data));
+      mutate(next);
+      var body = { message: msg, content: b64encode(JSON.stringify(next, null, 2) + '\n'), branch: 'main' };
+      if (base.sha) body.sha = base.sha;
+      return gh('PUT', '/contents/fontes.json', body).then(function (r) {
+        if (r.status === 200 || r.status === 201) return { ok: true, data: next, sha: r.data && r.data.content ? r.data.content.sha : null };
+        return { ok: false, status: r.status };
+      });
+    }
+    return put(current).then(function (res) {
+      if (res.ok || (res.status !== 409 && res.status !== 422)) return res;
+      return readFontes().then(function (fresh) { return fresh.ok ? put(fresh) : fresh; });
+    });
+  }
+  function ghErrorText(status) {
+    if (status === 401 || status === 403) return 'A chave não foi aceita. Confira se ela é deste repositório e tem permissão de leitura e escrita em Contents e Actions, ou crie outra.';
+    if (status === 409 || status === 422) return 'As fontes foram mudadas em outro aparelho ao mesmo tempo. Abra a tela de novo e repita.';
+    if (!status) return 'Sem conexão com o GitHub agora. Tente de novo em instantes.';
+    return 'O GitHub respondeu com erro ' + status + '. Tente de novo em instantes.';
+  }
+  var REASON = {
+    timeout: 'não respondeu a tempo',
+    geo: 'bloqueado fora do Brasil (o teste roda nos EUA; pode funcionar em casa)',
+    gone: 'o link não existe mais',
+    notStream: 'o link abre, mas não é um canal de vídeo',
+    http: 'o servidor do canal deu erro'
+  };
+  function sourceId(name, list) {
+    var base = norm(name).replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '') || 'fonte', id = base, n = 2;
+    var taken = {};
+    list.forEach(function (x) { taken[x.id] = true; });
+    while (taken[id]) id = base + '-' + (n++);
+    return id;
+  }
+  function isLink(u) { return /^https?:\/\/\S+$/i.test(String(u || '').trim()); }
+
+  function viewFontes(v) {
+    var st = { phase: ghToken() ? 'loading' : 'token', error: '', data: null, sha: null, status: null, form: null, region: 'pt', busy: false };
+
+    function load() {
+      st.phase = 'loading'; draw();
+      Promise.all([
+        readFontes(),
+        fetch('catalog/fontes-status.json?t=' + Date.now(), { cache: 'no-store' }).then(function (r) { return r.ok ? r.json() : null; }).catch(function () { return null; })
+      ]).then(function (res) {
+        st.status = res[1] || {};
+        if (!res[0].ok) { st.phase = 'token'; st.error = ghErrorText(res[0].status); draw('fx:token-forget'); return; }
+        st.data = res[0].data; st.sha = res[0].sha; st.phase = 'ready'; st.error = '';
+        draw();
+      });
+    }
+    function save(msg, mutate, focusKey) {
+      if (st.busy) return;
+      st.busy = true;
+      commitFontes({ data: st.data, sha: st.sha }, msg, mutate).then(function (r) {
+        st.busy = false;
+        if (!r.ok) { toast(ghErrorText(r.status)); if (r.status === 401 || r.status === 403) { st.phase = 'token'; st.error = ghErrorText(r.status); draw('fx:token-forget'); } return; }
+        st.data = r.data; st.sha = r.sha; st.form = null;
+        toast('Salvo. O catálogo de todos vai ser atualizado em alguns minutos.');
+        draw(focusKey);
+      });
+    }
+
+    function sourceStatus(kind, x) {
+      if (x.active === false) return '<span class="fx-st off">Pausada</span>';
+      var s = (st.status[kind] || {})[x.id];
+      if (!s || s.url !== x.url || (x.updated && Date.parse(s.at) < Date.parse(x.updated))) return '<span class="fx-st wait">Aguardando a próxima atualização</span>';
+      var when = fmtAgo(Date.parse(s.at));
+      if (!s.ok) return '<span class="fx-st bad">Falhou ' + esc(when) + ': ' + esc(s.error || 'erro') + '</span>';
+      if (kind === 'm3u') return '<span class="fx-st ok">' + plural(s.added, 'canal aproveitado', 'canais aproveitados') + (s.cut ? ', ' + plural(s.cut, 'de TV paga cortado', 'de TV paga cortados') : '') + ' · ' + esc(when) + '</span>';
+      return '<span class="fx-st ok">' + plural(s.channels, 'canal novo', 'canais novos') + ' no guia, ' + plural(s.programs, 'programa', 'programas') + ' · ' + esc(when) + '</span>';
+    }
+    function sourceList(kind, title, addLabel, note) {
+      var list = st.data[kind];
+      return '<section class="cfg"><h2 class="row-title">' + title + '</h2><p class="count">' + note + '</p>' +
+        (list.length ? '<div class="fx-list">' + list.map(function (x) {
+          var k = 'fx:' + kind + ':' + x.id + ':';
+          return '<div class="fx-item"><div class="fx-main"><b>' + esc(x.name) + '</b><small>' + esc(x.url) + '</small>' + sourceStatus(kind, x) + '</div>' +
+            '<div class="btn-row" data-memory><button class="btn f" data-key="' + k + 'edit" data-act="edit" data-kind="' + kind + '" data-id="' + esc(x.id) + '">Editar</button>' +
+            '<button class="btn f" data-key="' + k + 'pause" data-act="pause" data-kind="' + kind + '" data-id="' + esc(x.id) + '">' + (x.active === false ? 'Reativar' : 'Pausar') + '</button>' +
+            '<button class="btn danger f" data-key="' + k + 'del" data-act="del" data-kind="' + kind + '" data-id="' + esc(x.id) + '">Apagar</button></div></div>';
+        }).join('') + '</div>' : '<p class="count">Nenhuma cadastrada.</p>') +
+        '<div class="btn-row" data-memory><button class="btn f" data-key="fx:add-' + kind + '" data-act="add" data-kind="' + kind + '">' + addLabel + '</button></div></section>';
+    }
+    function regionOk(f) { return st.region === 'todos' || f.country === 'BR' || f.pt; }
+    function failures() {
+      var adj = st.data.channels;
+      var list = (st.status.falhas || []).filter(function (f) { return !(adj[f.id] && adj[f.id].show); });
+      var shown = list.filter(regionOk);
+      var max = 150;
+      var rows = shown.slice(0, max).map(function (f) {
+        var k = 'fx:ch:' + f.id + ':', a = adj[f.id] || {};
+        return '<div class="fx-item"><div class="fx-main"><b>' + esc(f.name) + '</b>' + (f.country ? ' <small class="fx-c">' + esc(f.country) + '</small>' : '') +
+          '<span class="fx-st bad">' + esc(REASON[f.reason] || 'não funcionou') + (f.at ? ' · ' + esc(fmtAgo(Date.parse(f.at))) : '') + '</span><small>' + esc(f.url) + '</small>' +
+          (a.url ? '<span class="fx-st wait">Link novo aguardando teste: ' + esc(a.url) + '</span>' : '') + '</div>' +
+          '<div class="btn-row" data-memory>' +
+          (f.inCatalog ? '<button class="btn f" data-key="' + k + 'show" data-act="show" data-id="' + esc(f.id) + '" data-name="' + esc(f.name) + '">Mostrar mesmo assim</button>' : '') +
+          '<button class="btn f" data-key="' + k + 'url" data-act="churl" data-id="' + esc(f.id) + '" data-name="' + esc(f.name) + '">Trocar link</button>' +
+          (a.url ? '<button class="btn f" data-key="' + k + 'unurl" data-act="unurl" data-id="' + esc(f.id) + '" data-name="' + esc(f.name) + '">Desfazer troca</button>' : '') +
+          '</div></div>';
+      }).join('');
+      return '<section class="cfg"><h2 class="row-title">Canais com problema</h2>' +
+        '<p class="count">Ficam escondidos para a família. ' + plural(shown.length, 'canal', 'canais') + (shown.length > max ? ' (mostrando ' + max + ')' : '') + '.</p>' +
+        '<div class="chips" data-memory><button class="chip toggle f' + (st.region === 'pt' ? ' on' : '') + '" data-key="fx:reg:pt" data-act="region" data-region="pt">Brasil e em português</button>' +
+        '<button class="chip toggle f' + (st.region === 'todos' ? ' on' : '') + '" data-key="fx:reg:todos" data-act="region" data-region="todos">Todos os países</button></div>' +
+        (rows ? '<div class="fx-list">' + rows + '</div>' : '<p class="count">Nenhum canal com problema aqui.</p>') + '</section>';
+    }
+    function adjustments() {
+      var adj = st.data.channels, errs = st.status.channelErrors || {};
+      var ids = Object.keys(adj).filter(function (id) { return adj[id].show || adj[id].url; });
+      if (!ids.length) return '';
+      return '<section class="cfg"><h2 class="row-title">Canais ajustados por você</h2><div class="fx-list">' + ids.map(function (id) {
+        var a = adj[id], ch = idx.live[id], name = ch ? ch.name : id, k = 'fx:ch:' + id + ':';
+        return '<div class="fx-item"><div class="fx-main"><b>' + esc(name) + '</b>' +
+          (a.show ? '<span class="fx-st ok">Aparece para todos mesmo sem passar no teste</span>' : '') +
+          (a.url ? '<small>Link: ' + esc(a.url) + '</small>' : '') + (errs[id] ? '<span class="fx-st bad">' + esc(errs[id]) + '</span>' : '') + '</div>' +
+          '<div class="btn-row" data-memory>' +
+          (a.show ? '<button class="btn f" data-key="' + k + 'show" data-act="show" data-id="' + esc(id) + '" data-name="' + esc(name) + '">Voltar a ocultar</button>' : '') +
+          (a.url ? '<button class="btn f" data-key="' + k + 'unurl" data-act="unurl" data-id="' + esc(id) + '" data-name="' + esc(name) + '">Desfazer troca de link</button>' : '') +
+          '</div></div>';
+      }).join('') + '</div></section>';
+    }
+    function formHtml() {
+      var f = st.form;
+      var heads = { m3u: f.id ? 'Editar lista' : 'Nova lista de canais', epg: f.id ? 'Editar guia' : 'Novo guia de programação', channel: 'Trocar o link de ' + f.name };
+      return '<section class="cfg fx-form"><h2 class="row-title">' + esc(heads[f.kind]) + '</h2>' +
+        (f.kind !== 'channel' ? '<label class="field"><span>Nome</span><input class="text-input f" id="fx-name" data-key="fx:name" maxlength="40" autocomplete="off" value="' + esc(f.name) + '"></label>' : '') +
+        '<label class="field"><span>Link</span><input class="text-input f" id="fx-url" data-key="fx:url" autocomplete="off" spellcheck="false" value="' + esc(f.url) + '" placeholder="https://…"></label>' +
+        (f.kind === 'channel' ? '<small>O link novo é testado na próxima atualização, como os outros.</small>' : '') +
+        (f.error ? '<p class="fx-err">' + esc(f.error) + '</p>' : '') +
+        '<div class="btn-row" data-memory><button class="btn primary f" data-key="fx:form-save" data-act="form-save">Salvar</button>' +
+        '<button class="btn f" data-key="fx:form-cancel" data-act="form-cancel">Cancelar</button></div></section>';
+    }
+
+    function draw(focusKey) {
+      var html = '<div class="page-head"><h1 class="page-title">Fontes</h1></div><div class="scroller v form">';
+      if (st.phase === 'token') {
+        html += '<section class="cfg"><h2 class="row-title">Entrar como administrador</h2>' +
+          '<p class="count">Cole aqui a chave do GitHub (token de acesso granular, só do repositório familiatv, com Contents e Actions em leitura e escrita). Ela fica guardada só neste aparelho.</p>' +
+          (st.error ? '<p class="fx-err">' + esc(st.error) + '</p>' : '') +
+          '<label class="field"><span>Chave do GitHub</span><input class="text-input f" id="fx-token" data-key="fx:token" type="password" autocomplete="off" spellcheck="false"></label>' +
+          '<div class="btn-row" data-memory><button class="btn primary f" data-key="fx:token-save" data-act="token-save">Entrar</button>' +
+          (ghToken() ? '<button class="btn f" data-key="fx:token-forget" data-act="token-forget">Esquecer a chave</button>' : '') + '</div></section>';
+      } else if (st.phase === 'loading') {
+        html += '<p class="count">Carregando as fontes…</p>';
+      } else {
+        if (st.form) html += formHtml();
+        html += sourceList('m3u', 'Listas de canais (M3U)', '+ Adicionar lista', 'Os canais passam pelos mesmos filtros de sempre: TV por assinatura, adultos e a lista de bloqueio ficam de fora.') +
+          sourceList('epg', 'Guias de programação (XMLTV)', '+ Adicionar guia', 'Link .xml ou .xml.gz. Completam os canais que o guia do iptv-org não cobre.') +
+          failures() + adjustments() +
+          '<section class="cfg"><h2 class="row-title">Atualização</h2><p class="count">' + (st.status.generatedAt ? 'Último registro do robô: ' + esc(new Date(st.status.generatedAt).toLocaleString('pt-BR')) + '. ' : '') +
+          'Salvar uma mudança já atualiza para todos. Use o botão para rodar de novo sem mudar nada.</p>' +
+          '<div class="btn-row" data-memory><button class="btn f" data-key="fx:run" data-act="run">Atualizar agora</button>' +
+          '<button class="btn f" data-key="fx:token-forget" data-act="token-forget">Esquecer a chave neste aparelho</button></div></section>';
+      }
+      v.el.innerHTML = html + '</div>';
+      if (focusKey) refocus(v, focusKey);
+      else if (st.form) refocus(v, st.form.kind === 'channel' ? 'fx:url' : 'fx:name');
+    }
+
+    function findSrc(kind, id) { return st.data[kind].filter(function (x) { return x.id === id; })[0]; }
+    v.el.addEventListener('input', function (e) {
+      if (!st.form) return;
+      if (e.target.id === 'fx-name') st.form.name = e.target.value;
+      if (e.target.id === 'fx-url') st.form.url = e.target.value;
+    });
+    v.el.addEventListener('click', function (e) {
+      var b = e.target.closest('[data-act]');
+      if (!b) return;
+      var act = b.getAttribute('data-act'), kind = b.getAttribute('data-kind'), id = b.getAttribute('data-id'), name = b.getAttribute('data-name');
+      if (act === 'token-save') {
+        var t = ($('#fx-token', v.el).value || '').trim();
+        if (!t) { toast('Cole a chave primeiro'); return; }
+        store.set('ftv.ghToken', t); st.error = ''; load();
+      } else if (act === 'token-forget') {
+        store.del('ftv.ghToken'); st.phase = 'token'; st.error = ''; draw('fx:token');
+      } else if (act === 'add') {
+        st.form = { kind: kind, id: null, name: '', url: '' }; draw();
+      } else if (act === 'edit') {
+        var x = findSrc(kind, id); st.form = { kind: kind, id: id, name: x.name, url: x.url }; draw();
+      } else if (act === 'churl') {
+        var cur = (st.data.channels[id] || {}).url || '';
+        st.form = { kind: 'channel', id: id, name: name, url: cur }; draw();
+      } else if (act === 'form-cancel') {
+        var back = st.form.id ? (st.form.kind === 'channel' ? 'fx:ch:' + st.form.id + ':url' : 'fx:' + st.form.kind + ':' + st.form.id + ':edit') : 'fx:add-' + st.form.kind;
+        st.form = null; draw(back);
+      } else if (act === 'form-save') {
+        var f = st.form, nm = String(f.name || '').trim(), url = String(f.url || '').trim();
+        if (f.kind !== 'channel' && !nm) { f.error = 'Escreva um nome.'; draw('fx:name'); return; }
+        if (!isLink(url)) { f.error = 'O link precisa começar com http:// ou https://'; draw('fx:url'); return; }
+        var now = new Date().toISOString();
+        if (f.kind === 'channel') {
+          save('Fontes: troca o link de ' + f.name, function (d) { d.channels[f.id] = Object.assign({}, d.channels[f.id], { url: url }); }, 'fx:ch:' + f.id + ':url');
+        } else if (f.id) {
+          save('Fontes: edita ' + nm, function (d) { d[f.kind].forEach(function (x) { if (x.id === f.id) { x.name = nm; x.url = url; x.updated = now; } }); }, 'fx:' + f.kind + ':' + f.id + ':edit');
+        } else {
+          var nid = sourceId(nm, st.data[f.kind]);
+          save('Fontes: adiciona ' + nm, function (d) { d[f.kind].push({ id: sourceId(nm, d[f.kind]), name: nm, url: url, active: true, added: now.slice(0, 10), updated: now }); }, 'fx:' + f.kind + ':' + nid + ':edit');
+        }
+      } else if (act === 'pause') {
+        var src = findSrc(kind, id), on = src.active === false;
+        save('Fontes: ' + (on ? 'reativa ' : 'pausa ') + src.name, function (d) { d[kind].forEach(function (x) { if (x.id === id) { x.active = on; x.updated = new Date().toISOString(); } }); }, b.getAttribute('data-key'));
+      } else if (act === 'del') {
+        if (b.getAttribute('data-confirm') !== '1') { b.setAttribute('data-confirm', '1'); b.textContent = 'Aperte de novo para apagar'; return; }
+        var gone = findSrc(kind, id);
+        save('Fontes: apaga ' + gone.name, function (d) { d[kind] = d[kind].filter(function (x) { return x.id !== id; }); }, 'fx:add-' + kind);
+      } else if (act === 'show') {
+        var showing = !!(st.data.channels[id] && st.data.channels[id].show);
+        save('Fontes: ' + (showing ? 'volta a ocultar ' : 'mostra mesmo assim ') + name, function (d) {
+          var a = Object.assign({}, d.channels[id]);
+          if (showing) delete a.show; else a.show = true;
+          if (a.show || a.url) d.channels[id] = a; else delete d.channels[id];
+        }, 'fx:ch:' + id + ':show');
+      } else if (act === 'unurl') {
+        save('Fontes: desfaz a troca de link de ' + name, function (d) {
+          var a = Object.assign({}, d.channels[id]); delete a.url;
+          if (a.show) d.channels[id] = a; else delete d.channels[id];
+        }, 'fx:ch:' + id + ':url');
+      } else if (act === 'region') {
+        st.region = b.getAttribute('data-region'); draw('fx:reg:' + st.region);
+      } else if (act === 'run') {
+        gh('POST', '/actions/workflows/catalogo.yml/dispatches', { ref: 'main' }).then(function (r) {
+          toast(r.status === 204 ? 'Atualização pedida. Em alguns minutos o catálogo de todos muda.' : ghErrorText(r.status));
+        });
+      }
+    });
+    if (st.phase === 'loading') load(); else draw('fx:token');
   }
 
   // ====================================================================
@@ -1638,6 +1901,7 @@
         else guarded(function (v) { viewProfileForm(v, arg); });
         break;
       case 'config': if (me.kids) { location.replace('#/inicio'); return; } guarded(viewConfig); break;
+      case 'fontes': if (me.kids) { location.replace('#/inicio'); return; } guarded(viewFontes); break;
       case 'aovivo': show(function (v) { viewLive(v, arg); }); break;
       case 'sites': if (me.kids) { location.replace('#/inicio'); return; } show(viewSites); break;
       case 'filmes': show(function (v) { viewMovies(v, arg); }); break;

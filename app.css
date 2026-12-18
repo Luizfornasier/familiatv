@@ -306,3 +306,19 @@ body.no-menu .view { left: 0; }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { transition: none !important; scroll-behavior: auto !important; }
 }
+
+/* ---------- Fontes (administrador) ---------- */
+.fx-list { margin: .4rem 0 .8rem; }
+.fx-item { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; padding: .7rem .9rem; margin-bottom: .5rem; background: var(--surface); border: 1px solid var(--line); border-radius: .6rem; }
+.fx-item .btn-row { margin: .3rem 0 0; }
+.fx-main { flex: 1 1 22rem; min-width: 0; margin-right: 1rem; }
+.fx-main b { font-weight: 700; }
+.fx-main small { display: block; color: var(--muted); font-size: .8rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 100%; }
+.fx-main .fx-c { display: inline; color: var(--muted); }
+.fx-st { display: block; font-size: .85rem; margin-top: .15rem; }
+.fx-st.ok { color: var(--ok); }
+.fx-st.bad { color: var(--danger); }
+.fx-st.wait { color: var(--focus); }
+.fx-st.off { color: var(--muted); }
+.fx-err { color: var(--danger); margin: .4rem 0; }
+.fx-form { border: 1px solid var(--focus); border-radius: .6rem; padding: .8rem 1rem; margin-bottom: 1rem; }
