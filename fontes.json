@@ -23,14 +23,6 @@
       "active": true,
       "added": "2026-12-18",
       "updated": "2026-12-18T16:47:42.819Z"
-    },
-    {
-      "id": "test-adult",
-      "name": "test adult",
-      "url": "https://adultiptv.net/chs.m3u",
-      "active": true,
-      "added": "2026-12-18",
-      "updated": "2026-12-18T17:12:59.253Z"
     }
   ],
   "epg": [],
