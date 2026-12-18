@@ -31,7 +31,8 @@ CREATE TABLE sources (
   duplicates INTEGER NOT NULL DEFAULT 0,
   added INTEGER NOT NULL DEFAULT 0,
   changed INTEGER NOT NULL DEFAULT 0,
-  removed INTEGER NOT NULL DEFAULT 0
+  removed INTEGER NOT NULL DEFAULT 0,
+  epg_hint TEXT                              -- guias sugeridos no cabeçalho da lista (x-tvg-url)
 );
 
 -- categorias (vêm do group-title; o administrador renomeia, ordena, esconde e marca infantil)
@@ -88,7 +89,8 @@ CREATE TABLE import_jobs (
   state TEXT NOT NULL DEFAULT 'queued',      -- queued | fetch | parse | finalize | done | failed
   cursor INTEGER NOT NULL DEFAULT 0,
   parts INTEGER NOT NULL DEFAULT 0,
-  attempts INTEGER NOT NULL DEFAULT 0,
+  attempts INTEGER NOT NULL DEFAULT 0,       -- tentativas da etapa atual (3 mortas = falha)
+  lease_until INTEGER,                       -- etapa em andamento até este instante (ms)
   data TEXT,                                 -- JSON com o estado da etapa
   stats TEXT,                                -- JSON com contadores
   error TEXT,

@@ -2,6 +2,8 @@
 import { json, fail, HttpError } from './lib/http.js';
 import { postDevice, getCatalog } from './api/public.js';
 import { requireAdmin } from './auth/access.js';
+import * as sources from './api/admin-sources.js';
+import { scheduleDue, runNextStep } from './importer/jobs.js';
 
 /** Rotas da família: [método, padrão, função(request, env, ctx, params, url)] */
 const publicRoutes = [
@@ -13,6 +15,15 @@ const publicRoutes = [
 /** Rotas do administrador: as funções recebem também {email} de quem está logado. */
 const adminRoutes = [
   ['GET', /^\/api\/admin\/me$/, (req, env, ctx, p, url, admin) => json({ email: admin.email })],
+  ['GET', /^\/api\/admin\/sources$/, sources.listSources],
+  ['POST', /^\/api\/admin\/sources$/, sources.createSource],
+  ['POST', /^\/api\/admin\/sources\/upload$/, sources.uploadSource],
+  ['PATCH', /^\/api\/admin\/sources\/(\d+)$/, sources.patchSource],
+  ['DELETE', /^\/api\/admin\/sources\/(\d+)$/, sources.deleteSource],
+  ['POST', /^\/api\/admin\/sources\/(\d+)\/refresh$/, sources.refreshSource],
+  ['GET', /^\/api\/admin\/sources\/(\d+)\/errors$/, sources.sourceErrors],
+  ['GET', /^\/api\/admin\/jobs$/, sources.listJobs],
+  ['POST', /^\/api\/admin\/jobs\/tick$/, sources.tickJobs],
 ];
 
 function match(routes, request, url) {
@@ -62,7 +73,9 @@ export default {
     return env.ASSETS.fetch(request);
   },
 
+  // a cada minuto: enfileira o que venceu e faz uma etapa da fila
   async scheduled(event, env, ctx) {
-    // a fila de importação entra aqui nas próximas tarefas
+    await scheduleDue(env);
+    await runNextStep(env);
   },
 };
