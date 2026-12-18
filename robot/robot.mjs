@@ -11,6 +11,7 @@ import { gunzipSync } from 'node:zlib';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import config from './config.mjs';
+import { loadFontes, writeFontesStatus } from './fontes.mjs';
 import {
   UA, decodeSubtitle, first, getJSON, http, log, norm, parseSubtitle, pool,
   sleep, splitEpisode, stripHtml, subtitleLang, toVTT,
@@ -18,6 +19,7 @@ import {
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const OUT = process.env.CATALOG_DIR || join(HERE, '..', 'catalog');
+const ROOT = process.env.FONTES_DIR || join(HERE, '..');
 const IPTV = process.env.IPTV_API || 'https://iptv-org.github.io/api';
 const ARCHIVE = process.env.ARCHIVE_BASE || 'https://archive.org';
 const OS_API = process.env.OS_API || 'https://api.opensubtitles.com/api/v1';
@@ -112,7 +114,7 @@ function youtubeEmbed(url) {
 const OFFICIAL_FREE = /pluto\.tv|plutotv|samsung|jmp2\.uk|plex\.tv|amagi\.tv|wurl\.(com|tv)|rakuten|xumo|roku|lgchannels|stingray|tubi|runtime\.tv|filmrise|redbox/i;
 const isOfficialFree = (url, name) => OFFICIAL_FREE.test(url) || /pluto tv/i.test(name || '');
 
-async function buildLive(state) {
+async function buildLive(state, fontes, status) {
   const cfg = config.live;
   const all = cfg.countries === 'all';
   const priority = new Set(cfg.priorityCountries || ['BR']);
@@ -157,30 +159,40 @@ async function buildLive(state) {
   }
 
   const nameToCode = new Map(countryList.map((c) => [norm(c.name), c.code]));
-  for (const pl of cfg.extraPlaylists || []) {
+  const m3uStatus = {};
+  for (const pl of fontes.m3u) {
+    const st = { at: new Date().toISOString(), name: pl.name, url: pl.url, ok: false, entries: 0, added: 0, cut: 0, error: null };
+    m3uStatus[pl.id] = st;
     try {
       const res = await http(pl.url, { timeout: 60000 });
-      if (!res.ok) throw new Error(`HTTP ${res.status}`);
-      const entries = parseM3U(await res.text());
+      if (!res.ok) throw new Error(`o link respondeu HTTP ${res.status}`);
+      const text = await res.text();
+      if (!/#EXTM3U|#EXTINF/i.test(text.slice(0, 200000))) throw new Error('não parece uma lista M3U');
+      const entries = parseM3U(text);
+      st.entries = entries.length;
       let added = 0;
       for (const e of entries) {
-        if (!/^https?:\/\//.test(e.url) || isPayTv(e.name)) continue;
+        if (!/^https?:\/\//.test(e.url)) continue;
+        if (isPayTv(e.name)) { st.cut++; continue; }
         const tvg = (e.tvgId || '').split('@')[0];
         const s = { url: youtubeEmbed(e.url) || e.url, quality: null, referrer: e.referrer, user_agent: e.userAgent, labels: [], title: e.name, youtube: !!youtubeEmbed(e.url) };
         if (tvg && chosen.has(tvg)) { pushStream(tvg, s, pl.name); added++; continue; }
         if (tvg && allById.has(tvg)) continue; // canal existe mas foi filtrado (bloqueio, adulto, fora dos países)
         const code = nameToCode.get(norm(e.group)) || null;
         if (!all && !(code && cfg.countries.includes(code))) continue;
-        const id = `${pl.name.toLowerCase()}:${norm(e.name).replace(/\s+/g, '-')}`;
+        const id = `${pl.id}:${norm(e.name).replace(/\s+/g, '-')}`;
         if (!extraChannels.has(id)) extraChannels.set(id, { id, name: e.name, country: code, categories: [], logo: e.logo || null });
         pushStream(id, s, pl.name);
         added++;
       }
-      log(`TV ao vivo: lista ${pl.name}: ${entries.length} entradas, ${added} aproveitadas.`);
+      st.added = added; st.ok = true;
+      log(`TV ao vivo: lista ${pl.name}: ${entries.length} entradas, ${added} aproveitadas, ${st.cut} de TV paga cortadas.`);
     } catch (err) {
-      log(`TV ao vivo: lista ${pl.name} falhou (${err.message}).`);
+      st.error = err.name === 'AbortError' || /abort|timeout/i.test(err.message) ? 'o link demorou demais para responder' : err.message;
+      log(`TV ao vivo: lista ${pl.name} falhou (${st.error}).`);
     }
   }
+  status.m3u = m3uStatus;
 
   // tira links repetidos no mesmo canal
   const seen = new Set();
@@ -1010,9 +1022,13 @@ async function main() {
   state.subs ||= {};
 
   let live = previous.live || { categories: [], countries: [], channels: [] };
+  const fontes = await loadFontes(ROOT, config.live.extraPlaylists || []);
+  if (fontes.error) log(`Fontes: ${fontes.error}`);
+  log(`Fontes: ${fontes.fromFile ? 'fontes.json' : 'listas padrão do config'} — ${fontes.m3u.length} listas M3U, ${fontes.epg.length} guias, ${Object.keys(fontes.channels).length} ajustes de canal.`);
+  const fontesStatus = { fontesError: fontes.error || null };
   if (!ONLY.length || ONLY.includes('live')) {
     try {
-      live = await buildLive(state);
+      live = await buildLive(state, fontes, fontesStatus);
     } catch (err) {
       log(`TV ao vivo: falhou (${err.message}); mantendo a lista anterior.`);
     }
@@ -1066,6 +1082,7 @@ async function main() {
 
   const catalog = { generatedAt: new Date().toISOString(), kidsGenres: config.tmdb.kidsGenres, live, ...vod };
   await writeFile(join(OUT, 'catalog.json'), JSON.stringify(catalog));
+  if (fontesStatus.m3u) await writeFontesStatus(OUT, fontesStatus);
   await writeFile(join(OUT, 'state.json'), JSON.stringify(state));
   if (ONLY.includes('epg')) await buildEpg();
   const withSub = catalog.movies.filter((m) => m.sub).length + catalog.series.reduce((s, x) => s + x.episodes.filter((e) => e.sub).length, 0);

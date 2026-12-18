@@ -1,0 +1,70 @@
+// Fontes cadastradas pelo administrador no app (fontes.json na raiz do repositório)
+import { readFile, writeFile } from 'node:fs/promises';
+import { join } from 'node:path';
+
+const isHttp = (u) => typeof u === 'string' && /^https?:\/\/\S+$/i.test(u.trim());
+
+/** "Clube TV" → "clube-tv" (com -2, -3… se já existir) */
+export function slugId(name, taken) {
+  const base = String(name || '')
+    .normalize('NFD').replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '') || 'fonte';
+  let id = base, n = 2;
+  while (taken.has(id)) id = `${base}-${n++}`;
+  return id;
+}
+
+function cleanList(list) {
+  const taken = new Set();
+  const out = [];
+  for (const x of Array.isArray(list) ? list : []) {
+    if (!x || x.active === false || !isHttp(x.url)) continue;
+    const id = x.id && !taken.has(x.id) ? String(x.id) : slugId(x.name, taken);
+    taken.add(id);
+    out.push({ id, name: String(x.name || id), url: x.url.trim(), active: true, added: x.added || null });
+  }
+  return out;
+}
+
+function cleanChannels(obj) {
+  const out = {};
+  if (!obj || typeof obj !== 'object' || Array.isArray(obj)) return out;
+  for (const [id, v] of Object.entries(obj)) {
+    if (!v || typeof v !== 'object') continue;
+    const c = {};
+    if (v.show === true) c.show = true;
+    if (isHttp(v.url)) c.url = v.url.trim();
+    out[id] = c;
+  }
+  return out;
+}
+
+/**
+ * Lê fontes.json. Sem o arquivo (ou com ele quebrado) usa as listas antigas do config.
+ * @returns {{m3u: object[], epg: object[], channels: object, fromFile: boolean, error?: string}}
+ */
+export async function loadFontes(rootDir, fallbackPlaylists = []) {
+  const fallback = () => ({ m3u: cleanList(fallbackPlaylists), epg: [], channels: {}, fromFile: false });
+  let raw;
+  try {
+    raw = await readFile(join(rootDir, 'fontes.json'), 'utf8');
+  } catch {
+    return fallback();
+  }
+  try {
+    const data = JSON.parse(raw);
+    return { m3u: cleanList(data.m3u), epg: cleanList(data.epg), channels: cleanChannels(data.channels), fromFile: true };
+  } catch (err) {
+    return { ...fallback(), error: `fontes.json com erro de escrita (${err.message}); usando as listas padrão.` };
+  }
+}
+
+/** Mescla e grava catalog/fontes-status.json (o passo do guia grava só a parte epg). */
+export async function writeFontesStatus(outDir, part) {
+  const file = join(outDir, 'fontes-status.json');
+  let prev = {};
+  try { prev = JSON.parse(await readFile(file, 'utf8')); } catch { /* primeira vez */ }
+  const next = { ...prev, ...part, generatedAt: new Date().toISOString() };
+  await writeFile(file, JSON.stringify(next));
+  return next;
+}
