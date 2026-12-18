@@ -7,3 +7,4 @@ test/e2e/shots/
 test/e2e/streams/
 test/e2e/extra.m3u
 dist/
+__pycache__/
