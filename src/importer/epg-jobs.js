@@ -86,12 +86,13 @@ async function stepFetch(env, job) {
       await done(env, job, 'parse', { ...base, mode: 'range', total, cursor: 0 });
       return { did: 'epg-fetch', jobId: job.id, mode: 'range' };
     }
-  } else if (res.body) {
+  } else if (res.status === 200 && res.body) {
     // servidor sem Range: usa esta mesma resposta
     const first = await readAllTextFrom(res);
     return storeParts(env, job, base, first, size);
   }
-  // .gz (ou Range sem tamanho): baixa inteiro e descompacta
+  // .gz (ou 206 sem o tamanho total): baixa inteiro e descompacta se precisar
+  if (res.body && !res.bodyUsed) res.body.cancel().catch(() => {});
   const full = await get();
   if (!full.ok) throw userError('O link do guia respondeu HTTP ' + full.status + '.');
   return storeParts(env, job, base, await readAllTextFrom(full), size);

@@ -39,6 +39,9 @@ before(async () => {
       if (req.url !== GUIDE) return new Response('', { status: 404 });
       const bytes = typeof body === 'string' ? new TextEncoder().encode(body) : body;
       const range = req.headers.get('range');
+      if (mode === 'partial-no-total' && range) {
+        return new Response(bytes.slice(0, 300), { status: 206 });
+      }
       if (mode === 'range' && range) {
         const [, a, b] = range.match(/bytes=(\d+)-(\d*)/);
         const end = Math.min(bytes.length - 1, b ? +b : bytes.length - 1);
@@ -131,4 +134,13 @@ test('remover o guia tira a programação', async () => {
   await w.drain();
   assert.equal((await w.api('DELETE', `/epg/${data.id}`)).status, 200);
   assert.deepEqual(await device('/api/epg'), { programs: {} });
+});
+
+test('servidor que responde 206 sem dizer o tamanho total: baixa o guia inteiro', async () => {
+  mode = 'partial-no-total'; body = guideXml();
+  await withCatalog();
+  await w.api('POST', '/epg', { name: 'Guia', url: GUIDE });
+  await w.drain();
+  const epg = await device('/api/epg');
+  assert.deepEqual(epg.programs[await idOf('Um')].map((p) => p.t), ['Jornal da Manhã', 'Novela']);
 });
