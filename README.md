@@ -63,6 +63,33 @@ Abra o navegador (o **TV Bro**, da Play Store, funciona bem com controle), digit
 
 ---
 
+## Área do administrador (Fontes)
+
+Em **Configurações → Fontes** (atrás do PIN; perfis infantis não veem) dá para:
+
+- cadastrar, editar, pausar e apagar **listas M3U** e **guias de programação XMLTV** (`.xml` ou `.xml.gz`);
+- ver o **registro de falhas**: listas e guias que não abriram e canais sem nenhum link funcionando, com o motivo;
+- **esconder ou mostrar** canais: canal com defeito fica oculto para todos; "Mostrar mesmo assim" volta a exibir
+  (útil para canal que só abre no Brasil, já que o teste roda nos servidores do GitHub, nos EUA);
+- **trocar o link** de um canal com defeito;
+- **Atualizar agora**, sem esperar a execução das 06:17.
+
+Tudo fica no arquivo `fontes.json` do repositório. Cada mudança salva vira um commit "Fontes: …" e o robô roda
+sozinho, então vale para todos os aparelhos em alguns minutos. Listas cadastradas passam pelos mesmos filtros:
+TV por assinatura, adultos e a lista de bloqueio do iptv-org continuam de fora.
+
+### Criar a chave do GitHub (uma vez por aparelho)
+
+1. No GitHub: foto do perfil → **Settings** → **Developer settings** → **Personal access tokens** → **Fine-grained tokens** → **Generate new token**.
+2. Nome: `FamiliaTV`. Validade: a que preferir (ao vencer, é só criar outra).
+3. **Repository access** → **Only select repositories** → `familiatv`.
+4. **Permissions** → **Repository permissions**: **Contents** = *Read and write* e **Actions** = *Read and write*.
+5. **Generate token**, copie e cole em Configurações → Fontes → **Chave do GitHub**.
+
+A chave fica guardada só no aparelho onde foi colada (nunca vai para o site nem para o repositório). Quem usar esse
+aparelho com o PIN consegue mexer nas fontes; para tirar, use **Esquecer a chave neste aparelho**. Se a chave vazar,
+apague-a no GitHub na mesma tela onde foi criada.
+
 ## Ajustes no `robot/config.mjs`
 
 - **Canais:** países, idiomas e categorias do perfil infantil.
