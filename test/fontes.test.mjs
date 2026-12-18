@@ -130,7 +130,7 @@ test('readBodyCapped devolve o corpo inteiro quando cabe', async () => {
 import { execFileSync } from 'node:child_process';
 test('conferir.mjs barra catálogo quebrado e aceita catálogo bom', async () => {
   const dir = await mkdtemp(join(tmpdir(), 'ftv-'));
-  const run = () => { try { execFileSync('node', [join(process.cwd(), 'robot/conferir.mjs'), dir], { stdio: 'pipe' }); return 0; } catch (e) { return e.status; } };
+  const run = () => { try { execFileSync('node', [new URL('../robot/conferir.mjs', import.meta.url).pathname, dir], { stdio: 'pipe' }); return 0; } catch (e) { return e.status; } };
   await writeFile(join(dir, 'catalog.json'), '{"live":{"channels":[]}}');
   await writeFile(join(dir, 'epg.json'), '{"programs":{}}');
   assert.equal(run(), 0);

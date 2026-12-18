@@ -162,6 +162,7 @@
   // o que o perfil pode ver
   function liveOk(ch) {
     if (ch.hidden) return false; // nenhum link funcionando no último teste (o administrador vê em Fontes)
+    if (ch.adult && !(me && me.adult)) return false; // categoria Adulto: só perfis liberados pelo administrador
     if (!prefs.showAppOnly && !webStreams(ch).length) return false;
     if (me && me.kids && !ch.kids) return false;
     return !ch.categories.some(function (c) { return blocked['cat:' + c]; });
@@ -479,7 +480,7 @@
     var p = id === 'novo' ? null : profileById(id);
     var form = {
       name: p ? p.name : '', color: p ? p.color : COLORS[profiles.length % COLORS.length],
-      kids: p ? !!p.kids : false, locked: p ? !!p.locked : false, blocked: p ? (p.blocked || []).slice() : []
+      kids: p ? !!p.kids : false, locked: p ? !!p.locked : false, adult: p ? !!p.adult : false, blocked: p ? (p.blocked || []).slice() : []
     };
     function draw(focusKey) {
       var html = '<div class="page-head"><h1 class="page-title">' + (p ? 'Editar perfil' : 'Novo perfil') + '</h1></div><div class="scroller v form">' +
@@ -489,8 +490,10 @@
         }).join('') + '</div></div>' +
         '<div class="field"><span>Tipo</span><div class="chips" data-memory>' +
         '<button class="chip toggle f' + (form.kids ? ' on' : '') + '" data-key="pf:kids" data-act="kids">Perfil infantil</button>' +
-        '<button class="chip toggle f' + (form.locked ? ' on' : '') + '" data-key="pf:locked" data-act="locked">Pedir PIN para entrar</button></div>' +
-        '<small>O perfil infantil mostra só canais infantis, desenhos e títulos de animação ou família. Para sair dele é preciso o PIN.</small></div>' +
+        '<button class="chip toggle f' + (form.locked ? ' on' : '') + '" data-key="pf:locked" data-act="locked">Pedir PIN para entrar</button>' +
+        (form.kids ? '' : '<button class="chip toggle f' + (form.adult ? ' on' : '') + '" data-key="pf:adult" data-act="adult">Pode ver conteúdo adulto</button>') + '</div>' +
+        '<small>O perfil infantil mostra só canais infantis, desenhos e títulos de animação ou família. Para sair dele é preciso o PIN.' +
+        (form.kids ? '' : ' Conteúdo adulto mostra a categoria Adulto do Ao vivo e obriga o PIN para entrar no perfil.') + '</small></div>' +
         '<div class="field"><span>Esconder deste perfil</span>' + blockChips() + '</div>' +
         '<div class="btn-row" data-memory><button class="btn primary f" data-key="pf:save" data-act="save">Salvar perfil</button>' +
         (p && profiles.length > 1 ? '<button class="btn danger f" data-key="pf:del" data-act="del">Excluir perfil</button>' : '') +
@@ -523,8 +526,15 @@
       }
       if (!(t = e.target.closest('[data-act]'))) return;
       var act = t.getAttribute('data-act');
-      if (act === 'kids') { form.kids = !form.kids; draw('pf:kids'); }
+      if (act === 'kids') { form.kids = !form.kids; if (form.kids) form.adult = false; draw('pf:kids'); }
+      else if (act === 'adult') {
+        if (form.adult) { form.adult = false; draw('pf:adult'); return; }
+        var allow = function () { form.adult = true; form.locked = true; draw('pf:adult'); };
+        if (!hasPin()) createPin('Para liberar conteúdo adulto, crie um PIN da casa').then(function (ok) { if (ok) allow(); });
+        else allow();
+      }
       else if (act === 'locked') {
+        if (form.locked && form.adult) { toast('Perfil com conteúdo adulto precisa pedir o PIN'); return; }
         if (!form.locked && !hasPin()) {
           createPin().then(function (ok) { if (ok) { form.locked = true; draw('pf:locked'); } });
         } else { form.locked = !form.locked; draw('pf:locked'); }
@@ -532,7 +542,7 @@
         var name = form.name.trim();
         if (!name) { toast('Escreva o nome do perfil'); refocus(v, 'pf:name'); return; }
         var finish = function () {
-          var data = { id: p ? p.id : 'p' + Date.now().toString(36), name: name, color: form.color, kids: form.kids, locked: form.locked, blocked: form.blocked };
+          var data = { id: p ? p.id : 'p' + Date.now().toString(36), name: name, color: form.color, kids: form.kids, locked: form.locked || form.adult, adult: !form.kids && form.adult, blocked: form.blocked };
           if (p) profiles = profiles.map(function (x) { return x.id === p.id ? data : x; }); else profiles.push(data);
           saveProfiles();
           toast(p ? 'Perfil salvo' : 'Perfil criado');
@@ -1127,6 +1137,7 @@
     if (!status) return 'Sem conexão com o GitHub agora. Tente de novo em instantes.';
     return 'O GitHub respondeu com erro ' + status + '. Tente de novo em instantes.';
   }
+  var CUT_REASON = { paytv: 'TV paga', blocked: 'bloqueado (pedido de retirada no iptv-org)' };
   var REASON = {
     timeout: 'não respondeu a tempo',
     geo: 'bloqueado fora do Brasil (o teste roda nos EUA; pode funcionar em casa)',
@@ -1152,7 +1163,7 @@
   function isLink(u) { return /^https?:\/\/\S+$/i.test(String(u || '').trim()); }
 
   function viewFontes(v) {
-    var st = { phase: ghToken() ? 'loading' : 'token', error: '', data: null, sha: null, status: null, form: null, region: 'pt', busy: false };
+    var st = { phase: ghToken() ? 'loading' : 'token', error: '', data: null, sha: null, status: null, form: null, region: 'pt', busy: false, openCuts: {} };
 
     function load() {
       st.phase = 'loading'; draw();
@@ -1186,7 +1197,9 @@
       if (!s || s.url !== x.url || (x.updated && Date.parse(s.at) < Date.parse(x.updated))) return '<span class="fx-st wait">Aguardando a próxima atualização</span>';
       var when = fmtAgo(Date.parse(s.at));
       if (!s.ok) return '<span class="fx-st bad">Falhou ' + esc(when) + ': ' + esc(s.error || 'erro') + '</span>';
-      if (kind === 'm3u') return '<span class="fx-st ok">' + plural(s.added, 'canal aproveitado', 'canais aproveitados') + (s.cut ? ', ' + plural(s.cut, 'cortado pelos filtros', 'cortados pelos filtros') + ' (TV paga, adultos ou bloqueados)' : '') + ' · ' + esc(when) + '</span>';
+      if (kind === 'm3u') return '<span class="fx-st ok">' + plural(s.added, 'canal aproveitado', 'canais aproveitados') +
+        (s.adult ? ' (' + plural(s.adult, 'adulto na categoria Adulto', 'adultos na categoria Adulto') + ')' : '') +
+        (s.cut ? ', ' + plural(s.cut, 'cortado pelos filtros', 'cortados pelos filtros') : '') + ' · ' + esc(when) + '</span>';
       return '<span class="fx-st ok">' + plural(s.channels, 'canal novo', 'canais novos') + ' no guia, ' + plural(s.programs, 'programa', 'programas') + ' · ' + esc(when) + '</span>';
     }
     function sourceList(kind, title, addLabel, note) {
@@ -1194,12 +1207,32 @@
       return '<section class="cfg"><h2 class="row-title">' + title + '</h2><p class="count">' + note + '</p>' +
         (list.length ? '<div class="fx-list">' + list.map(function (x) {
           var k = 'fx:' + kind + ':' + x.id + ':';
-          return '<div class="fx-item"><div class="fx-main"><b>' + esc(x.name) + '</b><small>' + esc(x.url) + '</small>' + sourceStatus(kind, x) + '</div>' +
-            '<div class="btn-row" data-memory><button class="btn f" data-key="' + k + 'edit" data-act="edit" data-kind="' + kind + '" data-id="' + esc(x.id) + '">Editar</button>' +
+          var stx = (st.status[kind] || {})[x.id];
+          var cuts = kind === 'm3u' && stx && stx.url === x.url && stx.cutList && stx.cutList.length ? stx.cutList : null;
+          return '<div class="fx-item"><div class="fx-main"><b>' + esc(x.name) + '</b><small>' + esc(x.url) + '</small>' + sourceStatus(kind, x) +
+            (cuts && st.openCuts[kind + ':' + x.id] ? cutListHtml(cuts) : '') + '</div>' +
+            '<div class="btn-row" data-memory>' +
+            (cuts ? '<button class="btn f" data-key="' + k + 'cuts" data-act="cuts" data-cuts="' + kind + ':' + esc(x.id) + '">' + (st.openCuts[kind + ':' + x.id] ? 'Esconder cortados' : 'Ver cortados (' + cuts.length + ')') + '</button>' : '') +
+            '<button class="btn f" data-key="' + k + 'edit" data-act="edit" data-kind="' + kind + '" data-id="' + esc(x.id) + '">Editar</button>' +
             '<button class="btn f" data-key="' + k + 'pause" data-act="pause" data-kind="' + kind + '" data-id="' + esc(x.id) + '">' + (x.active === false ? 'Reativar' : 'Pausar') + '</button>' +
             '<button class="btn danger f" data-key="' + k + 'del" data-act="del" data-kind="' + kind + '" data-id="' + esc(x.id) + '">Apagar</button></div></div>';
         }).join('') + '</div>' : '<p class="count">Nenhuma cadastrada.</p>') +
         '<div class="btn-row" data-memory><button class="btn f" data-key="fx:add-' + kind + '" data-act="add" data-kind="' + kind + '">' + addLabel + '</button></div></section>';
+    }
+    function cutListHtml(list) {
+      var max = 300;
+      return '<ul class="fx-cuts">' + list.slice(0, max).map(function (c) {
+        return '<li>' + esc(c.name) + (c.country ? ' <small class="fx-c">' + esc(c.country) + '</small>' : '') + ' — <span>' + esc(CUT_REASON[c.reason] || c.reason) + '</span></li>';
+      }).join('') + '</ul>' + (list.length > max ? '<p class="count">Mostrando ' + max + ' de ' + list.length + '.</p>' : '');
+    }
+    function iptvCuts() {
+      var list = (st.status.iptvCut || []).slice().sort(function (a, b) { return a.name.localeCompare(b.name, 'pt-BR'); });
+      if (!list.length) return '';
+      var open = st.openCuts.iptv;
+      return '<section class="cfg"><h2 class="row-title">Lista principal (iptv-org)</h2>' +
+        '<p class="count">' + plural(list.length, 'canal cortado', 'canais cortados') + ' pelos filtros de TV paga e de bloqueio.</p>' +
+        (open ? cutListHtml(list) : '') +
+        '<div class="btn-row" data-memory><button class="btn f" data-key="fx:iptv:cuts" data-act="cuts" data-cuts="iptv">' + (open ? 'Esconder cortados' : 'Ver cortados (' + list.length + ')') + '</button></div></section>';
     }
     function regionOk(f) { return st.region === 'todos' || f.country === 'BR' || f.pt; }
     function failures() {
@@ -1269,8 +1302,9 @@
         html += '<p class="count">Carregando as fontes…</p>';
       } else {
         if (st.form) html += formHtml();
-        html += sourceList('m3u', 'Listas de canais (M3U)', '+ Adicionar lista', 'Os canais passam pelos mesmos filtros de sempre: TV por assinatura, adultos e a lista de bloqueio ficam de fora.') +
+        html += sourceList('m3u', 'Listas de canais (M3U)', '+ Adicionar lista', 'Os canais passam pelos filtros: TV por assinatura e a lista de bloqueio ficam de fora; adulto grátis vai para a categoria Adulto, que só aparece nos perfis liberados.') +
           sourceList('epg', 'Guias de programação (XMLTV)', '+ Adicionar guia', 'Link .xml ou .xml.gz. Completam os canais que o guia do iptv-org não cobre.') +
+          iptvCuts() +
           failures() + adjustments() +
           '<section class="cfg"><h2 class="row-title">Atualização</h2><p class="count">' + (st.status.generatedAt ? 'Último registro do robô: ' + esc(new Date(st.status.generatedAt).toLocaleString('pt-BR')) + '. ' : '') +
           'Salvar uma mudança já atualiza para todos. Use o botão para rodar de novo sem mudar nada.</p>' +
@@ -1341,6 +1375,8 @@
           var a = Object.assign({}, d.channels[id]); delete a.url;
           if (a.show) d.channels[id] = a; else delete d.channels[id];
         }, 'fx:ch:' + id + ':url');
+      } else if (act === 'cuts') {
+        var ck = b.getAttribute('data-cuts'); st.openCuts[ck] = !st.openCuts[ck]; draw(b.getAttribute('data-key'));
       } else if (act === 'region') {
         st.region = b.getAttribute('data-region'); draw('fx:reg:' + st.region);
       } else if (act === 'run') {

@@ -45,6 +45,7 @@ async function readJSON(path, fallback) {
 // ======================================================================
 
 const CATEGORY_PT = {
+  xxx: 'Adulto',
   animation: 'Animação', auto: 'Automóveis', business: 'Negócios', classic: 'Clássicos',
   comedy: 'Comédia', cooking: 'Culinária', culture: 'Cultura', documentary: 'Documentários',
   education: 'Educação', entertainment: 'Entretenimento', family: 'Família', general: 'Variedades',
@@ -133,11 +134,17 @@ async function buildLive(state, fontes, status) {
   const speaksPt = new Set(feeds.filter((f) => (f.languages || []).includes('por')).map((f) => f.channel));
   const allById = new Map(channels.map((c) => [c.id, c]));
   const chosen = new Map();
+  const adultIds = new Set(); // vão para a categoria Adulto (só perfis liberados pelo administrador)
+  const iptvCut = [];         // o que a lista principal cortou, com o motivo (aparece na tela Fontes)
   let payCut = 0;
   for (const c of channels) {
-    if (c.is_nsfw || c.closed || blocked.has(c.id)) continue;
-    if (isPayTv(c.name)) { payCut++; continue; }
-    if (all || cfg.countries.includes(c.country) || byLanguage.has(c.id)) chosen.set(c.id, c);
+    if (c.closed) continue;
+    if (blocked.has(c.id)) { iptvCut.push({ name: c.name, country: c.country || null, reason: 'blocked' }); continue; }
+    if (isPayTv(c.name)) { payCut++; iptvCut.push({ name: c.name, country: c.country || null, reason: 'paytv' }); continue; }
+    if (all || cfg.countries.includes(c.country) || byLanguage.has(c.id)) {
+      chosen.set(c.id, c);
+      if (c.is_nsfw) adultIds.add(c.id);
+    }
   }
   log(`TV ao vivo: ${blocked.size} canais na lista de bloqueio do iptv-org e ${payCut} de TV por assinatura ficam de fora.`);
 
@@ -150,7 +157,9 @@ async function buildLive(state, fontes, status) {
     if (!/^https?:\/\//.test(s.url)) continue;
     if (s.channel) {
       if (chosen.has(s.channel)) pushStream(s.channel, s, 'iptv-org');
-    } else if (all && s.title && !isPayTv(s.title)) {
+    } else if (all && s.title && isPayTv(s.title)) {
+      iptvCut.push({ name: s.title, country: null, reason: 'paytv' });
+    } else if (all && s.title) {
       // link sem canal cadastrado (o index.m3u também traz esses)
       const id = `iptv:${norm(s.title).replace(/\s+/g, '-')}`;
       if (!extraChannels.has(id)) extraChannels.set(id, { id, name: s.title.replace(/\s*\(\d+p\)\s*$/, '').replace(/\s*\[[^\]]*\]\s*$/, ''), country: null, categories: [], logo: null });
@@ -160,10 +169,11 @@ async function buildLive(state, fontes, status) {
 
   const nameToCode = new Map(countryList.map((c) => [norm(c.name), c.code]));
   // canais que o iptv-org bloqueia ou marca como adulto: nas listas cadastradas, entrada sem tvg-id é checada pelo nome
-  const badNames = new Set(channels.filter((c) => c.is_nsfw || blocked.has(c.id)).map((c) => norm(c.name)));
+  const blockedNames = new Set(channels.filter((c) => blocked.has(c.id)).map((c) => norm(c.name)));
   const m3uStatus = {};
   for (const pl of fontes.m3u) {
-    const st = { at: new Date().toISOString(), name: pl.name, url: pl.url, ok: false, entries: 0, added: 0, cut: 0, error: null };
+    const st = { at: new Date().toISOString(), name: pl.name, url: pl.url, ok: false, entries: 0, added: 0, cut: 0, adult: 0, cutList: [], error: null };
+    const cutIt = (name, reason) => { st.cut++; if (st.cutList.length < 1000) st.cutList.push({ name, reason }); };
     m3uStatus[pl.id] = st;
     try {
       const res = await http(pl.url, { timeout: 60000 });
@@ -175,15 +185,18 @@ async function buildLive(state, fontes, status) {
       let added = 0;
       for (const e of entries) {
         if (!/^https?:\/\//.test(e.url)) continue;
-        if (isPayTv(e.name) || isAdultEntry(e.name, e.group) || badNames.has(norm(e.name))) { st.cut++; continue; }
+        if (blockedNames.has(norm(e.name))) { cutIt(e.name, 'blocked'); continue; }
+        if (isPayTv(e.name)) { cutIt(e.name, 'paytv'); continue; }
+        const adult = isAdultEntry(e.name, e.group);
         const tvg = (e.tvgId || '').split('@')[0];
         const s = { url: youtubeEmbed(e.url) || e.url, quality: null, referrer: e.referrer, user_agent: e.userAgent, labels: [], title: e.name, youtube: !!youtubeEmbed(e.url) };
-        if (tvg && chosen.has(tvg)) { pushStream(tvg, s, pl.name); added++; continue; }
+        if (tvg && chosen.has(tvg)) { pushStream(tvg, s, pl.name); if (adult) { adultIds.add(tvg); st.adult++; } added++; continue; }
         if (tvg && allById.has(tvg)) continue; // canal existe mas foi filtrado (bloqueio, adulto, fora dos países)
         const code = nameToCode.get(norm(e.group)) || null;
         if (!all && !(code && cfg.countries.includes(code))) continue;
         const id = `${pl.id}:${norm(e.name).replace(/\s+/g, '-')}`;
         if (!extraChannels.has(id)) extraChannels.set(id, { id, name: e.name, country: code, categories: [], logo: e.logo || null });
+        if (adult) { adultIds.add(id); st.adult++; }
         pushStream(id, s, pl.name);
         added++;
       }
@@ -308,7 +321,10 @@ async function buildLive(state, fontes, status) {
     ch.quality = best ? `${best}p` : null;
     ch.online = ch.streams.some((s) => s.verified === true);
     if (ch.streams.some((s) => s.official)) ch.official = true;
-    if (CHANNEL_KIDS(ch)) ch.kids = true;
+    if (adultIds.has(ch.id)) {
+      ch.adult = true;
+      if (!ch.categories.includes('xxx')) ch.categories.push('xxx');
+    } else if (CHANNEL_KIDS(ch)) ch.kids = true;
     if (speaksPt.has(ch.id) || /portugu|brasil|brazil/i.test(ch.name)) ch.pt = true;
     // nenhum link bom (nem por testar): fica oculto para a família, a não ser que o administrador mande mostrar
     if ((fontes.channels[ch.id] || {}).show) ch.forceShow = true;
@@ -328,6 +344,7 @@ async function buildLive(state, fontes, status) {
   status.falhas = falhas;
   status.channelErrors = channelErrors;
   status.adminLinks = adminLinks;
+  status.iptvCut = iptvCut;
   log(`TV ao vivo: ${list.filter((c) => c.hidden).length} canais ocultos por falha, ${falhas.length} no registro de falhas.`);
   list.sort((a, b) => a.name.localeCompare(b.name, 'pt-BR'));
 
@@ -336,6 +353,7 @@ async function buildLive(state, fontes, status) {
     .filter((k) => used.has(k.id))
     .map((k) => ({ id: k.id, name: CATEGORY_PT[k.id] || k.name }))
     .sort((a, b) => a.name.localeCompare(b.name, 'pt-BR'));
+  if (used.has('xxx') && !cats.some((k) => k.id === 'xxx')) cats.push({ id: 'xxx', name: 'Adulto' });
   const count = {};
   for (const c of list) count[c.country || '??'] = (count[c.country || '??'] || 0) + 1;
   const countriesOut = Object.keys(count).map((code) => {

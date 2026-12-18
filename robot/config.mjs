@@ -34,6 +34,8 @@ export default {
       'Tooncast', 'Nickelodeon', 'Nick Jr', 'DreamWorks Channel', 'Comedy Central Brasil', 'Comedy Central Latin America',
       'GloboNews', 'Globoplay Novelas', 'Band Sports', 'BandNews', 'Arte 1', 'Eurosport', 'Paramount Network',
       'Megapix', 'Canal Brasil', 'Multishow', '=GNT', '=Viva', '=Canal Viva', 'Gloob', '=Off', '=Canal Off', '=Bis', 'Curta!', 'Smithsonian Channel Latin',
+      // marcas pagas de conteúdo adulto (o adulto grátis vai para a categoria Adulto, só em perfis liberados)
+      'Sexy Hot', 'Playboy', 'Venus', 'Brazzers', 'Penthouse', 'Hustler', 'Dorcel', 'Private TV', 'Redlight', 'Vivid', 'Babestation',
     ],
   },
 

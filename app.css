@@ -318,3 +318,5 @@ body.no-menu .view { left: 0; }
 .fx-st.off { color: var(--muted); }
 .fx-err { color: var(--danger); margin: .4rem 0; }
 .fx-form { border: 1px solid var(--focus); border-radius: .6rem; padding: .8rem 1rem; margin-bottom: 1rem; }
+.fx-cuts { margin: .4rem 0 0; padding-left: 1.1rem; font-size: .85rem; color: var(--muted); max-height: 18rem; overflow-y: auto; }
+.fx-cuts li span { color: var(--danger); }

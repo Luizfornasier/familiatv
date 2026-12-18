@@ -75,8 +75,11 @@ Em **Configurações → Fontes** (atrás do PIN; perfis infantis não veem) dá
 - **Atualizar agora**, sem esperar a execução das 06:17.
 
 Tudo fica no arquivo `fontes.json` do repositório. Cada mudança salva vira um commit "Fontes: …" e o robô roda
-sozinho, então vale para todos os aparelhos em alguns minutos. Listas cadastradas passam pelos mesmos filtros:
-TV por assinatura, adultos e a lista de bloqueio do iptv-org continuam de fora.
+sozinho, então vale para todos os aparelhos (de alguns minutos a uns 30). Listas cadastradas passam pelos mesmos filtros:
+TV por assinatura (inclusive marcas pagas de conteúdo adulto) e a lista de bloqueio do iptv-org ficam de fora, e cada
+lista mostra em **Ver cortados** o nome de cada canal cortado e o motivo. Canal adulto grátis vai para a categoria
+**Adulto**, que só aparece nos perfis marcados como "Pode ver conteúdo adulto" (esses perfis pedem o PIN para entrar;
+perfil infantil nunca vê). Se um canal grátis for cortado por engano, ajuste a lista de marcas em `robot/config.mjs`.
 
 ### Criar a chave do GitHub (uma vez por aparelho)
 
