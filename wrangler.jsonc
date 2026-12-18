@@ -17,12 +17,12 @@
 
   // banco principal (troque database_id pelo id mostrado em `npx wrangler d1 create familiatv`)
   "d1_databases": [
-    { "binding": "DB", "database_name": "familiatv", "database_id": "COLOQUE-AQUI-O-ID-DO-D1", "migrations_dir": "migrations" }
+    { "binding": "DB", "database_name": "familiatv", "database_id": "844c71f6-f198-4660-acb1-ffe4dd058b07", "migrations_dir": "migrations" }
   ],
 
   // catálogo publicado e listas em processamento (troque id pelo de `npx wrangler kv namespace create familiatv`)
   "kv_namespaces": [
-    { "binding": "KV", "id": "COLOQUE-AQUI-O-ID-DO-KV" }
+    { "binding": "KV", "id": "cf66083e070c4c5e8976db34d4a8359f" }
   ],
 
   // fila de importação: uma etapa curta por minuto (o plano grátis permite 5 agendamentos por conta)
