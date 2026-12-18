@@ -1,6 +1,7 @@
 // Fontes cadastradas pelo administrador no app (fontes.json na raiz do repositório)
 import { readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
+import { norm } from './lib.mjs';
 
 const isHttp = (u) => typeof u === 'string' && /^https?:\/\/\S+$/i.test(u.trim());
 
@@ -77,4 +78,32 @@ export function failureReason(t) {
   if (st === 404 || st === 410) return 'gone';
   if (st >= 200 && st < 300) return 'notStream';
   return 'http';
+}
+
+const chanKey = (name) => norm(name).replace(/\s*\b(hd|sd|fhd|uhd|4k|720p|1080p)\b\s*$/g, '').replace(/\s+/g, ' ').trim();
+
+/**
+ * Liga os canais de um guia XMLTV aos do catálogo: pelo id (sem o "@feed") e, se não houver, pelo nome.
+ * Nome repetido em vários canais: fica o do Brasil/português se for um só; senão não liga.
+ * @returns {Map<string, string>} id do guia -> id do catálogo
+ */
+export function matchXmltvChannels(xmlChannels, catalog) {
+  const byId = new Map(catalog.map((c) => [c.id, c]));
+  const byName = new Map();
+  for (const c of catalog) {
+    const k = chanKey(c.name);
+    if (!byName.has(k)) byName.set(k, []);
+    byName.get(k).push(c);
+  }
+  const out = new Map();
+  for (const x of xmlChannels) {
+    const base = String(x.id || '').split('@')[0];
+    if (byId.has(base)) { out.set(x.id, base); continue; }
+    for (const n of x.names || []) {
+      const cands = byName.get(chanKey(n)) || [];
+      const pick = cands.length === 1 ? cands : cands.filter((c) => c.country === 'BR' || c.pt);
+      if (pick.length === 1) { out.set(x.id, pick[0].id); break; }
+    }
+  }
+  return out;
 }

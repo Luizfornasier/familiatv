@@ -11,7 +11,7 @@ import { gunzipSync } from 'node:zlib';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import config from './config.mjs';
-import { loadFontes, writeFontesStatus, failureReason } from './fontes.mjs';
+import { loadFontes, writeFontesStatus, failureReason, matchXmltvChannels } from './fontes.mjs';
 import {
   UA, decodeSubtitle, first, getJSON, http, log, norm, parseSubtitle, pool,
   sleep, splitEpisode, stripHtml, subtitleLang, toVTT,
@@ -400,19 +400,10 @@ function xmltvTime(v = '') {
   return Math.round((utc - off) / 1000);
 }
 
-/** Lê o guide.xml do coletor e grava catalog/epg.json com as próximas horas. */
-async function buildEpg() {
-  const file = process.env.EPG_FILE || join(EPG_WORK, 'guide.xml');
-  let raw;
-  try {
-    raw = await readFile(file);
-  } catch {
-    log(`Guia: ${file} não existe (o coletor não rodou ou falhou); mantendo o guia anterior.`);
-    return;
-  }
-  const xml = (raw[0] === 0x1f && raw[1] === 0x8b ? gunzipSync(raw) : raw).toString('utf8');
-  const nowS = Math.floor(Date.now() / 1000);
-  const from = nowS - 3 * 3600, to = nowS + config.epg.hours * 3600;
+const EPG_MAX_BYTES = 200 * 1024 * 1024;
+
+/** Programas de um XMLTV dentro da janela [from, to], por id de canal do guia. */
+function parseXmltvPrograms(xml, from, to) {
   const programs = {};
   let n = 0;
   const re = /<programme\b([^>]*)>([\s\S]*?)<\/programme>/g;
@@ -422,16 +413,95 @@ async function buildEpg() {
     const get = (a) => { const x = attrs.match(new RegExp(`${a}="([^"]*)"`)); return x ? x[1] : ''; };
     const s = xmltvTime(get('start')), e = xmltvTime(get('stop'));
     if (!s || !e || e < from || s > to) continue;
-    const ch = xmlText(get('channel')).split('@')[0];
+    const ch = xmlText(get('channel'));
     const title = (m[2].match(/<title\b[^>]*>([\s\S]*?)<\/title>/) || [])[1];
     if (!ch || !title) continue;
     const desc = (m[2].match(/<desc\b[^>]*>([\s\S]*?)<\/desc>/) || [])[1];
     (programs[ch] ||= []).push({ s, e, t: xmlText(title), ...(desc ? { d: xmlText(desc).slice(0, 240) } : {}) });
     n++;
   }
+  return { programs, n };
+}
+
+/** Canais declarados num XMLTV: [{id, names}] */
+function parseXmltvChannels(xml) {
+  const out = [];
+  const re = /<channel\b[^>]*\bid="([^"]*)"[^>]*>([\s\S]*?)<\/channel>/g;
+  let m;
+  while ((m = re.exec(xml))) {
+    const names = [...m[2].matchAll(/<display-name\b[^>]*>([\s\S]*?)<\/display-name>/g)].map((x) => xmlText(x[1]));
+    out.push({ id: xmlText(m[1]), names });
+  }
+  return out;
+}
+
+async function downloadXmltv(url) {
+  const res = await http(url, { timeout: 180000, retries: 1 });
+  if (!res.ok) throw new Error(`o link respondeu HTTP ${res.status}`);
+  const len = +res.headers.get('content-length') || 0;
+  if (len > EPG_MAX_BYTES) throw new Error('o guia passa de 200 MB');
+  let buf = Buffer.from(await res.arrayBuffer());
+  if (buf[0] === 0x1f && buf[1] === 0x8b) buf = gunzipSync(buf, { maxOutputLength: EPG_MAX_BYTES });
+  if (buf.length > EPG_MAX_BYTES) throw new Error('o guia passa de 200 MB');
+  const xml = buf.toString('utf8');
+  if (!/<tv[\s>]/i.test(xml.slice(0, 5000))) throw new Error('não parece um guia XMLTV');
+  return xml;
+}
+
+/** Lê o guide.xml do coletor + os guias cadastrados e grava catalog/epg.json com as próximas horas. */
+async function buildEpg() {
+  const nowS = Math.floor(Date.now() / 1000);
+  const from = nowS - 3 * 3600, to = nowS + config.epg.hours * 3600;
+  let programs = {};
+  let grabberOk = false;
+  const file = process.env.EPG_FILE || join(EPG_WORK, 'guide.xml');
+  try {
+    const raw = await readFile(file);
+    const xml = (raw[0] === 0x1f && raw[1] === 0x8b ? gunzipSync(raw) : raw).toString('utf8');
+    const r = parseXmltvPrograms(xml, from, to);
+    for (const [ch, list] of Object.entries(r.programs)) (programs[ch.split('@')[0]] ||= []).push(...list);
+    grabberOk = true;
+    log(`Guia: coletor iptv-org — ${r.n} programas de ${Object.keys(programs).length} canais.`);
+  } catch {
+    log(`Guia: ${file} não existe (o coletor não rodou ou falhou).`);
+  }
+
+  // guias cadastrados pelo administrador: só completam canais que o coletor não cobriu
+  const fontes = await loadFontes(ROOT, []);
+  const epgStatus = {};
+  if (fontes.epg.length) {
+    const catalog = await readJSON(join(OUT, 'catalog.json'), {});
+    const chans = ((catalog.live || {}).channels || []);
+    for (const g of fontes.epg) {
+      const st = { at: new Date().toISOString(), name: g.name, url: g.url, ok: false, channels: 0, programs: 0, error: null };
+      epgStatus[g.id] = st;
+      try {
+        const xml = await downloadXmltv(g.url);
+        const map = matchXmltvChannels(parseXmltvChannels(xml), chans);
+        const r = parseXmltvPrograms(xml, from, to);
+        const covered = new Set(Object.keys(programs));
+        const got = {};
+        for (const [xid, list] of Object.entries(r.programs)) {
+          const cid = map.get(xid);
+          if (!cid || covered.has(cid)) continue;
+          (got[cid] ||= []).push(...list);
+        }
+        for (const [cid, list] of Object.entries(got)) { programs[cid] = list; st.programs += list.length; }
+        st.channels = Object.keys(got).length;
+        st.ok = true;
+        log(`Guia: ${g.name} — ${st.channels} canais novos, ${st.programs} programas.`);
+      } catch (err) {
+        st.error = /abort|timeout/i.test(err.message) ? 'o link demorou demais para responder' : err.message;
+        log(`Guia: ${g.name} falhou (${st.error}).`);
+      }
+    }
+  }
+  await writeFontesStatus(OUT, { epg: epgStatus });
+
+  if (!grabberOk && !Object.keys(programs).length) { log('Guia: nada novo; mantendo o guia anterior.'); return; }
   for (const k of Object.keys(programs)) programs[k].sort((a, b) => a.s - b.s);
   await writeFile(join(OUT, 'epg.json'), JSON.stringify({ generatedAt: new Date().toISOString(), programs }));
-  log(`Guia: ${n} programas de ${Object.keys(programs).length} canais gravados em epg.json.`);
+  log(`Guia: ${Object.values(programs).reduce((a, l) => a + l.length, 0)} programas de ${Object.keys(programs).length} canais gravados em epg.json.`);
 }
 
 // ======================================================================

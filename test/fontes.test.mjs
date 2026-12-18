@@ -59,3 +59,29 @@ test('failureReason traduz o resultado do teste', () => {
   assert.equal(failureReason({ status: 200, ok: false }), 'notStream');
   assert.equal(failureReason({ status: 500, ok: false }), 'http');
 });
+
+import { matchXmltvChannels } from '../robot/fontes.mjs';
+
+test('matchXmltvChannels liga canais do guia aos do catálogo', () => {
+  const catalog = [
+    { id: 'Globo.br', name: 'Globo', country: 'BR' },
+    { id: 'TVCultura.br', name: 'TV Cultura', country: 'BR' },
+    { id: 'TVCulturaPT.pt', name: 'TV Cultura', country: 'PT' },
+    { id: 'News.us', name: 'News 24', country: 'US' },
+    { id: 'News.uk', name: 'News 24', country: 'GB' },
+    { id: 'free-tv:rede-minas', name: 'Rede Minas', country: 'BR' },
+  ];
+  const xml = [
+    { id: 'Globo.br@SD', names: ['Globo SD'] },
+    { id: 'cultura-123', names: ['TV Cultura HD'] },
+    { id: 'news', names: ['News 24'] },
+    { id: 'rm', names: ['REDE MINAS'] },
+    { id: 'zzz', names: ['Canal Desconhecido'] },
+  ];
+  const m = matchXmltvChannels(xml, catalog);
+  assert.equal(m.get('Globo.br@SD'), 'Globo.br');
+  assert.equal(m.get('cultura-123'), 'TVCultura.br');
+  assert.equal(m.has('news'), false);
+  assert.equal(m.get('rm'), 'free-tv:rede-minas');
+  assert.equal(m.has('zzz'), false);
+});
