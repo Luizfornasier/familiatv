@@ -1,2 +1,5 @@
-epg-work/
 node_modules/
+.superpowers/
+.wrangler/
+.dev.vars
+epg-work/

@@ -1,0 +1,38 @@
+// Configuração do Worker da FamiliaTV (veja docs/implantacao.md)
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "familiatv",
+  "main": "src/index.js",
+  "compatibility_date": "2026-08-01",
+  "compatibility_flags": ["nodejs_compat"],
+
+  // app da família e painel: arquivos estáticos (grátis e sem limite de acessos)
+  // a API e o painel passam primeiro pelo Worker
+  "assets": {
+    "directory": "./public",
+    "binding": "ASSETS",
+    "not_found_handling": "single-page-application",
+    "run_worker_first": ["/api/*", "/admin", "/admin/*"]
+  },
+
+  // banco principal (troque database_id pelo id mostrado em `npx wrangler d1 create familiatv`)
+  "d1_databases": [
+    { "binding": "DB", "database_name": "familiatv", "database_id": "COLOQUE-AQUI-O-ID-DO-D1", "migrations_dir": "migrations" }
+  ],
+
+  // catálogo publicado e listas em processamento (troque id pelo de `npx wrangler kv namespace create familiatv`)
+  "kv_namespaces": [
+    { "binding": "KV", "id": "COLOQUE-AQUI-O-ID-DO-KV" }
+  ],
+
+  // fila de importação: uma etapa curta por minuto (o plano grátis permite 5 agendamentos por conta)
+  "triggers": { "crons": ["* * * * *"] },
+
+  // variáveis públicas (segredos ficam em `wrangler secret put`, nunca aqui)
+  "vars": {
+    "ACCESS_TEAM_DOMAIN": "",
+    "ENVIRONMENT": "production"
+  },
+
+  "observability": { "enabled": true }
+}

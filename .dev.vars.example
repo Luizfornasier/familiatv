@@ -1,0 +1,5 @@
+# Copie para .dev.vars (nunca vai para o repositório) para rodar com `npm run dev`
+SESSION_SECRET=troque-por-um-texto-aleatorio-com-pelo-menos-32-caracteres
+ENVIRONMENT=development
+DEV_ADMIN_EMAIL=voce@exemplo.com
+ADMIN_EMAILS=voce@exemplo.com
