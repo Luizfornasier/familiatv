@@ -1,22 +1,46 @@
 // FamiliaTV — Worker: entrega o app (arquivos estáticos), a API e roda a fila de importação pelo cron.
 import { json, fail, HttpError } from './lib/http.js';
 import { postDevice, getCatalog } from './api/public.js';
+import { requireAdmin } from './auth/access.js';
 
-/** Rotas: [método, padrão, função(request, env, ctx, params)] */
-const routes = [
+/** Rotas da família: [método, padrão, função(request, env, ctx, params, url)] */
+const publicRoutes = [
   ['GET', /^\/api\/health$/, () => json({ ok: true })],
   ['POST', /^\/api\/device$/, postDevice],
   ['GET', /^\/api\/catalog$/, getCatalog],
 ];
 
-async function handleApi(request, env, ctx, url) {
+/** Rotas do administrador: as funções recebem também {email} de quem está logado. */
+const adminRoutes = [
+  ['GET', /^\/api\/admin\/me$/, (req, env, ctx, p, url, admin) => json({ email: admin.email })],
+];
+
+function match(routes, request, url) {
   for (const [method, re, fn] of routes) {
     const m = url.pathname.match(re);
     if (!m) continue;
     if (request.method !== method && !(method === 'GET' && request.method === 'HEAD')) continue;
-    return fn(request, env, ctx, m.slice(1).map(decodeURIComponent), url);
+    return { fn, params: m.slice(1).map((x) => (x == null ? x : decodeURIComponent(x))) };
   }
-  return fail(404, 'Rota não encontrada.');
+  return null;
+}
+
+async function handleApi(request, env, ctx, url) {
+  if (url.pathname.startsWith('/api/admin/')) {
+    const admin = await requireAdmin(request, env);
+    const r = match(adminRoutes, request, url);
+    return r ? r.fn(request, env, ctx, r.params, url, admin) : fail(404, 'Rota não encontrada.');
+  }
+  const r = match(publicRoutes, request, url);
+  return r ? r.fn(request, env, ctx, r.params, url) : fail(404, 'Rota não encontrada.');
+}
+
+function adminDenied(err) {
+  const msg = err instanceof HttpError ? err.message : 'Acesso negado.';
+  const status = err instanceof HttpError ? err.status : 403;
+  return new Response(`<!doctype html><meta charset="utf-8"><title>FamiliaTV — administrador</title>
+<body style="font-family:sans-serif;background:#0f1b2d;color:#fff;padding:2rem"><h1>Área do administrador</h1><p>${msg.replace(/</g, '&lt;')}</p></body>`,
+  { status, headers: { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' } });
 }
 
 export default {
@@ -30,6 +54,10 @@ export default {
         console.error('erro na API', url.pathname, err && err.stack ? err.stack : err);
         return fail(500, 'Erro interno. Tente de novo em instantes.');
       }
+    }
+    if (url.pathname === '/admin' || url.pathname.startsWith('/admin/')) {
+      try { await requireAdmin(request, env); } catch (err) { return adminDenied(err); }
+      if (url.pathname === '/admin') return Response.redirect(url.origin + '/admin/', 302);
     }
     return env.ASSETS.fetch(request);
   },
