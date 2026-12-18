@@ -45,6 +45,24 @@ const fmtDate = (s) => {
 const n = (x) => Number(x || 0).toLocaleString('pt-BR');
 const STATUS = { pending: 'Pendente', approved: 'Aprovado', blocked: 'Bloqueado', hidden: 'Oculto' };
 const TAGS = { adulto: 'Adulto?', 'tv-paga': 'TV paga?', http: 'só http' };
+// Saúde do canal: [rótulo, cor da etiqueta, explicação]
+const HEALTH = {
+  ok: ['OK', 'ok', 'A playlist respondeu e libera o app.'],
+  http: ['Só http', 'warning', 'O link é http://; o navegador bloqueia numa página https.'],
+  login: ['Pede login', 'warning', 'O provedor exige login (HTTP 401).'],
+  forbidden: ['Proibido', 'warning', 'O provedor recusou o acesso (HTTP 403): bloqueio por região ou só no site dele.'],
+  expired: ['Expirado', 'warning', 'O link assinado venceu. Atualize a lista para pegar o link novo.'],
+  notfound: ['Não existe', 'failed', 'O link não existe mais (HTTP 404). Dois testes seguidos tiram o canal da TV.'],
+  down: ['Fora do ar', 'failed', 'O servidor do canal deu erro ou não aceitou a conexão.'],
+  cors: ['Bloqueado (CORS)', 'warning', 'O servidor responde, mas não deixa o app tocar a partir de outro site.'],
+  timeout: ['Sem resposta', 'failed', 'O servidor não respondeu em 8 segundos.'],
+  format: ['Formato', 'warning', 'O link não devolve uma playlist nem vídeo (por exemplo, uma página de site).'],
+};
+const healthPill = (c) => {
+  if (!c.health) return '<span class="pill off" title="Ainda não testado">não testado</span>';
+  const h = HEALTH[c.health] || [c.health, 'off', ''];
+  return `<span class="pill ${h[1]}" title="${esc(h[2] + (c.health_detail ? ' — ' + c.health_detail : ''))}">${h[0]}</span><div class="small muted">${fmtDate(c.health_at)}</div>`;
+};
 const JOB_STATE = { queued: 'na fila', fetch: 'baixando', parse: 'lendo', finalize: 'finalizando', done: 'pronto', failed: 'falhou' };
 
 function dialog(html, onSubmit) {
@@ -129,6 +147,7 @@ function sourceCard(s, job) {
       <span>Novos: <b>${n(s.added)}</b></span><span>Mudaram: <b>${n(s.changed)}</b></span><span>Saíram: <b>${n(s.removed)}</b></span>
       <span>Inválidos: <b>${n(s.invalid)}</b></span><span>Duplicados: <b>${n(s.duplicates)}</b></span></div>
     ${s.last_error ? `<div class="${s.last_status === 'failed' ? 'err' : 'warnbox'}">${esc(s.last_error)}</div>` : ''}
+    ${s.expired ? `<div class="warnbox">${n(s.expired)} ${s.expired === 1 ? 'canal com link expirado' : 'canais com link expirado'}. Os links novos vêm com a lista atualizada: use <b>Atualizar agora</b>.</div>` : ''}
     ${s.epg_hint && s.epg_hint.length ? `<div class="small muted">Esta lista sugere guias de programação: ${s.epg_hint.map(esc).join(', ')}</div>` : ''}
     <div class="row" style="margin-top:.5rem">
       <button class="btn small" data-a="refresh" data-id="${s.id}" ${job ? 'disabled' : ''}>Atualizar agora</button>
@@ -190,7 +209,8 @@ async function viewCuration(quiet) {
   main.innerHTML = `
     <h1>Curadoria de canais</h1>
     <p class="muted">Só canais <b>aprovados</b> vão para a família. As etiquetas (Adulto?, TV paga?, só http) são sugestões automáticas para ajudar a decidir — nada é bloqueado sozinho.
-      Você é responsável por ter autorização para disponibilizar cada conteúdo.</p>
+      Você é responsável por ter autorização para disponibilizar cada conteúdo.
+      A coluna <b>Saúde</b> mostra o último teste da playlist de cada canal (os aprovados são testados sozinhos uma vez por dia); ela só avisa e não bloqueia nada.</p>
     <div class="counts">${countBtn('', 'Todos', list.counts.pending + list.counts.approved + list.counts.blocked + list.counts.hidden)}${countBtn('pending', 'Pendentes', list.counts.pending)}
       ${countBtn('approved', 'Aprovados', list.counts.approved)}${countBtn('blocked', 'Bloqueados', list.counts.blocked)}${countBtn('hidden', 'Ocultos', list.counts.hidden)}
       <button data-missing="1" class="${f.missing === '1' ? 'on' : ''}">Fora da lista (${n(list.counts.missing)})</button></div>
@@ -200,6 +220,7 @@ async function viewCuration(quiet) {
       <select name="source">${opt('', 'Todas as listas', f.source)}${state.srcs.map((s) => opt(s.id, s.name, f.source)).join('')}</select>
       <input type="text" name="country" placeholder="País (tvg-country)" value="${esc(f.country || '')}" size="10">
       <input type="text" name="language" placeholder="Idioma" value="${esc(f.language || '')}" size="10">
+      <select name="health">${opt('', 'Qualquer saúde', f.health)}${opt('problem', 'Com problema', f.health)}${opt('untested', 'Não testado', f.health)}${Object.entries(HEALTH).map(([k, v]) => opt(k, v[0], f.health)).join('')}</select>
       <select name="tag">${opt('', 'Qualquer etiqueta', f.tag)}${Object.entries(TAGS).map(([k, v]) => opt(k, v, f.tag)).join('')}</select>
       <label class="small"><input type="checkbox" name="dup" value="1" ${f.dup === '1' ? 'checked' : ''}> possíveis duplicados</label>
       <button class="btn">Filtrar</button><button class="btn" type="button" data-clear="1">Limpar</button>
@@ -209,11 +230,12 @@ async function viewCuration(quiet) {
       <button class="btn small ok" data-bulk="approve">Aprovar</button><button class="btn small" data-bulk="block">Bloquear</button>
       <button class="btn small" data-bulk="hide">Ocultar</button><button class="btn small" data-bulk="pending">Voltar a pendente</button>
       <button class="btn small" data-bulk="adult1">Marcar adulto</button><button class="btn small" data-bulk="adult0">Não é adulto</button>
+      <button class="btn small" data-test-sel="1">Testar selecionados</button><button class="btn small" data-test-page="1">Testar os desta página</button>
       <span class="muted small">ou aplicar a todos os ${n(list.total)} do filtro:</span>
       <button class="btn small ok" data-bulkall="approve">Aprovar todos</button><button class="btn small" data-bulkall="block">Bloquear todos</button>
     </div>
-    <table><thead><tr><th><input type="checkbox" id="selall" aria-label="Selecionar a página"></th><th></th><th>Canal</th><th>Categoria</th><th>Situação</th><th>Lista</th><th></th></tr></thead>
-    <tbody>${list.channels.map(channelRow).join('') || '<tr><td colspan="7" class="muted">Nenhum canal com esses filtros.</td></tr>'}</tbody></table>
+    <table><thead><tr><th><input type="checkbox" id="selall" aria-label="Selecionar a página"></th><th></th><th>Canal</th><th>Categoria</th><th>Situação</th><th>Saúde</th><th>Lista</th><th></th></tr></thead>
+    <tbody>${list.channels.map(channelRow).join('') || '<tr><td colspan="8" class="muted">Nenhum canal com esses filtros.</td></tr>'}</tbody></table>
     <div class="pager">${list.page > 1 ? '<button class="btn small" data-page="-1">‹ Anterior</button>' : ''}
       <span class="muted">Página ${list.page} de ${Math.max(1, Math.ceil(list.total / list.pageSize))} · ${n(list.total)} canais</span>
       ${list.page * list.pageSize < list.total ? '<button class="btn small" data-page="1">Próxima ›</button>' : ''}</div>`;
@@ -232,6 +254,18 @@ async function viewCuration(quiet) {
     if (t.dataset.status !== undefined) { state.filters = { ...f, status: t.dataset.status, missing: '', page: '' }; state.sel.clear(); return viewCuration(); }
     if (t.dataset.missing) { state.filters = { ...f, status: '', missing: f.missing === '1' ? '' : '1', page: '' }; return viewCuration(); }
     if (t.dataset.page) { state.filters = { ...f, page: String((+f.page || 1) + +t.dataset.page) }; return viewCuration(); }
+    const testIds = t.dataset.testSel ? [...state.sel] : t.dataset.testPage ? list.channels.map((c) => c.id) : t.closest('[data-test]') ? [+t.closest('[data-test]').dataset.test] : null;
+    if (testIds) {
+      if (!testIds.length) return toast('Selecione canais na tabela primeiro.', true);
+      const tally = {};
+      for (let i = 0; i < testIds.length; i += 20) {
+        toast(`Testando ${Math.min(i + 20, testIds.length)} de ${testIds.length}…`);
+        const r = await api('POST', '/channels/test', { ids: testIds.slice(i, i + 20) });
+        for (const x of r.results) tally[x.health] = (tally[x.health] || 0) + 1;
+      }
+      toast(Object.entries(tally).map(([k, v]) => `${(HEALTH[k] || [k])[0]}: ${v}`).join(' · '));
+      return viewCuration(true);
+    }
     if (t.dataset.bulk) {
       if (!state.sel.size) return toast('Selecione canais na tabela primeiro.', true);
       const body = { ids: [...state.sel] };
@@ -261,9 +295,11 @@ function channelRow(c) {
       <div class="meta">${[c.tvg_id, c.country, c.language].filter(Boolean).map(esc).join(' · ')}${c.duplicates ? ` · <span class="warnbox">${c.duplicates} com mesmo nome/tvg-id</span>` : ''}${c.missing ? ' · <span class="err">fora da lista</span>' : ''}${c.url_override ? ' · link trocado' : ''}</div></td>
     <td>${esc(c.category_name || '—')}</td>
     <td><span class="pill ${c.status}">${STATUS[c.status]}</span></td>
+    <td>${healthPill(c)}</td>
     <td class="small muted">${esc(c.source_name)}</td>
     <td class="acts">${c.status !== 'approved' ? `<button class="btn small ok" data-one="approved" data-id="${c.id}">Aprovar</button>` : ''}
       ${c.status !== 'blocked' ? `<button class="btn small" data-one="blocked" data-id="${c.id}">Bloquear</button>` : ''}
+      <button class="btn small" data-test="${c.id}">Testar</button>
       <button class="btn small" data-edit="${c.id}">Editar</button></td></tr>`;
 }
 function editChannelDialog(c) {
