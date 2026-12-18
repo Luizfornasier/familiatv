@@ -42,5 +42,9 @@
     }
   ],
   "epg": [],
-  "channels": {}
+  "channels": {
+    "BandRS.br": {
+      "show": true
+    }
+  }
 }
