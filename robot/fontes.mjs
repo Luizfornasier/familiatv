@@ -107,3 +107,35 @@ export function matchXmltvChannels(xmlChannels, catalog) {
   }
   return out;
 }
+
+// Canal adulto numa lista cadastrada (sem tvg-id não há como checar no iptv-org)
+const ADULT = /\b(xxx|porn\w*|p0rn|erotic\w*|er[oó]tic\w*|hentai|brazzers|playboy|penthouse|hustler|private ?tv|redlight|venus|dorcel|vivid|sexy ?hot|sex|adult(?:o|os|s)?|adulto|\+ ?18|18 ?\+)(?!\s*swim)\b/i;
+export function isAdultEntry(name, group) {
+  const txt = `${name || ''} | ${group || ''}`;
+  if (/\+ ?18|18 ?\+/.test(txt)) return true;
+  return ADULT.test(txt);
+}
+
+/** Lê o corpo da resposta com prazo e limite de bytes (Content-Length pode faltar). */
+export async function readBodyCapped(res, maxBytes, timeoutMs) {
+  const reader = res.body.getReader();
+  const parts = [];
+  let total = 0, timer;
+  const deadline = new Promise((_, reject) => { timer = setTimeout(() => reject(new Error('o link demorou demais para responder')), timeoutMs); });
+  const mb = Math.round(maxBytes / 1048576);
+  try {
+    for (;;) {
+      const { value, done } = await Promise.race([reader.read(), deadline]);
+      if (done) break;
+      total += value.length;
+      if (total > maxBytes) throw new Error(`passa de ${mb} MB`);
+      parts.push(value);
+    }
+  } catch (err) {
+    reader.cancel().catch(() => {});
+    throw err;
+  } finally {
+    clearTimeout(timer);
+  }
+  return Buffer.concat(parts.map((p) => Buffer.from(p.buffer, p.byteOffset, p.length)));
+}

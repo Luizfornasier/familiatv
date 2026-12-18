@@ -85,3 +85,44 @@ test('matchXmltvChannels liga canais do guia aos do catálogo', () => {
   assert.equal(m.get('rm'), 'free-tv:rede-minas');
   assert.equal(m.has('zzz'), false);
 });
+
+import http from 'node:http';
+import { isAdultEntry, readBodyCapped } from '../robot/fontes.mjs';
+
+test('isAdultEntry pega canal adulto pelo nome ou pelo grupo', () => {
+  assert.equal(isAdultEntry('Canal Hot', 'XXX'), true);
+  assert.equal(isAdultEntry('Brazzers TV', 'Filmes'), true);
+  assert.equal(isAdultEntry('Sexy Hot', ''), true);
+  assert.equal(isAdultEntry('Canal +18', 'Variados'), true);
+  assert.equal(isAdultEntry('Adult Swim', 'Desenhos'), false);
+  assert.equal(isAdultEntry('Rede Minas', 'Brasil'), false);
+  assert.equal(isAdultEntry('Essex News', 'UK'), false);
+});
+
+function server(handler) {
+  return new Promise((resolve) => { const s = http.createServer(handler); s.listen(0, '127.0.0.1', () => resolve(s)); });
+}
+
+test('readBodyCapped desiste de servidor que para no meio', async () => {
+  const s = await server((req, res) => { res.writeHead(200); res.write('#EXTM3U\n'); /* nunca termina */ });
+  const res = await fetch(`http://127.0.0.1:${s.address().port}/`);
+  const t0 = Date.now();
+  await assert.rejects(readBodyCapped(res, 1e6, 300), /demorou demais/);
+  assert.ok(Date.now() - t0 < 2000);
+  s.closeAllConnections(); s.close();
+});
+
+test('readBodyCapped corta acima do limite mesmo sem Content-Length', async () => {
+  const s = await server((req, res) => { res.writeHead(200); const chunk = Buffer.alloc(64 * 1024, 65); let n = 0; const go = () => { while (n++ < 40) if (!res.write(chunk)) return res.once('drain', go); res.end(); }; go(); });
+  const res = await fetch(`http://127.0.0.1:${s.address().port}/`);
+  await assert.rejects(readBodyCapped(res, 1024 * 1024, 5000), /passa de 1 MB/);
+  s.closeAllConnections(); s.close();
+});
+
+test('readBodyCapped devolve o corpo inteiro quando cabe', async () => {
+  const s = await server((req, res) => { res.writeHead(200); res.end('#EXTM3U\nok'); });
+  const res = await fetch(`http://127.0.0.1:${s.address().port}/`);
+  const buf = await readBodyCapped(res, 1024, 2000);
+  assert.equal(buf.toString(), '#EXTM3U\nok');
+  s.close();
+});

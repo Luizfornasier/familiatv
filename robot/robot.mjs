@@ -11,7 +11,7 @@ import { gunzipSync } from 'node:zlib';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import config from './config.mjs';
-import { loadFontes, writeFontesStatus, failureReason, matchXmltvChannels } from './fontes.mjs';
+import { loadFontes, writeFontesStatus, failureReason, matchXmltvChannels, isAdultEntry, readBodyCapped } from './fontes.mjs';
 import {
   UA, decodeSubtitle, first, getJSON, http, log, norm, parseSubtitle, pool,
   sleep, splitEpisode, stripHtml, subtitleLang, toVTT,
@@ -159,6 +159,8 @@ async function buildLive(state, fontes, status) {
   }
 
   const nameToCode = new Map(countryList.map((c) => [norm(c.name), c.code]));
+  // canais que o iptv-org bloqueia ou marca como adulto: nas listas cadastradas, entrada sem tvg-id é checada pelo nome
+  const badNames = new Set(channels.filter((c) => c.is_nsfw || blocked.has(c.id)).map((c) => norm(c.name)));
   const m3uStatus = {};
   for (const pl of fontes.m3u) {
     const st = { at: new Date().toISOString(), name: pl.name, url: pl.url, ok: false, entries: 0, added: 0, cut: 0, error: null };
@@ -166,14 +168,14 @@ async function buildLive(state, fontes, status) {
     try {
       const res = await http(pl.url, { timeout: 60000 });
       if (!res.ok) throw new Error(`o link respondeu HTTP ${res.status}`);
-      const text = await res.text();
+      const text = (await readBodyCapped(res, 50 * 1024 * 1024, 120000)).toString('utf8');
       if (!/#EXTM3U|#EXTINF/i.test(text.slice(0, 200000))) throw new Error('não parece uma lista M3U');
       const entries = parseM3U(text);
       st.entries = entries.length;
       let added = 0;
       for (const e of entries) {
         if (!/^https?:\/\//.test(e.url)) continue;
-        if (isPayTv(e.name)) { st.cut++; continue; }
+        if (isPayTv(e.name) || isAdultEntry(e.name, e.group) || badNames.has(norm(e.name))) { st.cut++; continue; }
         const tvg = (e.tvgId || '').split('@')[0];
         const s = { url: youtubeEmbed(e.url) || e.url, quality: null, referrer: e.referrer, user_agent: e.userAgent, labels: [], title: e.name, youtube: !!youtubeEmbed(e.url) };
         if (tvg && chosen.has(tvg)) { pushStream(tvg, s, pl.name); added++; continue; }
@@ -238,8 +240,13 @@ async function buildLive(state, fontes, status) {
 
   const out = new Map();
   const lastFail = new Map(); // canal -> primeira falha vista (para o registro do administrador)
+  const adminLinks = {};       // canal -> resultado do teste do link trocado pelo administrador
   for (const { chId, s, source } of unique) {
     const r = state.tests[s.url] || null; // null = ainda não testado
+    if (source === 'admin') {
+      const bad = r && !r.ok;
+      adminLinks[chId] = { url: s.url, ok: r ? r.ok : null, at: r ? r.at : null, ...(bad ? { reason: (r.status === 403 || r.status === 451) ? 'geo' : failureReason(r) } : {}) };
+    }
     if (r) {
       const geo = (s.labels || []).some((l) => /geo/i.test(l));
       const likelyGeo = r.status === 403 || r.status === 451 || (geo && r.status !== 404);
@@ -320,6 +327,7 @@ async function buildLive(state, fontes, status) {
   falhas.sort((a, b) => a.name.localeCompare(b.name, 'pt-BR'));
   status.falhas = falhas;
   status.channelErrors = channelErrors;
+  status.adminLinks = adminLinks;
   log(`TV ao vivo: ${list.filter((c) => c.hidden).length} canais ocultos por falha, ${falhas.length} no registro de falhas.`);
   list.sort((a, b) => a.name.localeCompare(b.name, 'pt-BR'));
 
@@ -440,9 +448,14 @@ async function downloadXmltv(url) {
   if (!res.ok) throw new Error(`o link respondeu HTTP ${res.status}`);
   const len = +res.headers.get('content-length') || 0;
   if (len > EPG_MAX_BYTES) throw new Error('o guia passa de 200 MB');
-  let buf = Buffer.from(await res.arrayBuffer());
-  if (buf[0] === 0x1f && buf[1] === 0x8b) buf = gunzipSync(buf, { maxOutputLength: EPG_MAX_BYTES });
-  if (buf.length > EPG_MAX_BYTES) throw new Error('o guia passa de 200 MB');
+  let buf;
+  try {
+    buf = await readBodyCapped(res, EPG_MAX_BYTES, 300000);
+    if (buf[0] === 0x1f && buf[1] === 0x8b) buf = gunzipSync(buf, { maxOutputLength: EPG_MAX_BYTES });
+  } catch (err) {
+    if (/passa de|ERR_BUFFER_TOO_LARGE|larger than/i.test(`${err.code || ''} ${err.message}`)) throw new Error('o guia passa de 200 MB');
+    throw err;
+  }
   const xml = buf.toString('utf8');
   if (!/<tv[\s>]/i.test(xml.slice(0, 5000))) throw new Error('não parece um guia XMLTV');
   return xml;
@@ -463,7 +476,13 @@ async function buildEpg() {
     grabberOk = true;
     log(`Guia: coletor iptv-org — ${r.n} programas de ${Object.keys(programs).length} canais.`);
   } catch {
-    log(`Guia: ${file} não existe (o coletor não rodou ou falhou).`);
+    // coletor falhou: parte do guia anterior, para o guia cadastrado só somar canais
+    const prev = await readJSON(join(OUT, 'epg.json'), {});
+    for (const [ch, list] of Object.entries(prev.programs || {})) {
+      const keep = (list || []).filter((x) => x.e >= from);
+      if (keep.length) programs[ch] = keep;
+    }
+    log(`Guia: ${file} não existe (o coletor não rodou ou falhou); usando o guia anterior (${Object.keys(programs).length} canais).`);
   }
 
   // guias cadastrados pelo administrador: só completam canais que o coletor não cobriu

@@ -1096,8 +1096,11 @@
       if (r.status === 404) return { ok: true, data: emptyFontes(), sha: null, status: 404 };
       if (r.status !== 200 || !r.data) return { ok: false, status: r.status };
       var data;
-      try { data = JSON.parse(b64decode(r.data.content)); } catch (e) { data = emptyFontes(); }
+      try { data = JSON.parse(b64decode(r.data.content)); } catch (e) { data = null; }
+      // arquivo editado à mão com erro: não mostra vazio (salvar por cima apagaria tudo)
+      if (!data || typeof data !== 'object' || Array.isArray(data)) return { ok: false, broken: true, status: 200 };
       data.m3u = data.m3u || []; data.epg = data.epg || []; data.channels = data.channels || {};
+      if (!Array.isArray(data.m3u) || !Array.isArray(data.epg) || typeof data.channels !== 'object' || Array.isArray(data.channels)) return { ok: false, broken: true, status: 200 };
       return { ok: true, data: data, sha: r.data.sha, status: 200 };
     });
   }
@@ -1138,6 +1141,14 @@
     while (taken[id]) id = base + '-' + (n++);
     return id;
   }
+  function adminLinkHtml(status, id, url) {
+    var al = (status.adminLinks || {})[id];
+    var yt = /youtube\.com|youtu\.be/i.test(url);
+    if (!al || (al.url !== url && !yt)) return '<span class="fx-st wait">Link novo aguardando teste: ' + esc(url) + '</span>';
+    if (al.ok === true) return '<span class="fx-st ok">Link novo funcionando: ' + esc(url) + '</span>';
+    if (al.ok === false) return '<span class="fx-st bad">O link novo também falhou (' + esc(REASON[al.reason] || 'não funcionou') + '): ' + esc(url) + '</span>';
+    return '<span class="fx-st wait">' + (yt ? 'Link do YouTube (não passa pelo teste): ' : 'Link novo aguardando teste: ') + esc(url) + '</span>';
+  }
   function isLink(u) { return /^https?:\/\/\S+$/i.test(String(u || '').trim()); }
 
   function viewFontes(v) {
@@ -1150,6 +1161,7 @@
         fetch('catalog/fontes-status.json?t=' + Date.now(), { cache: 'no-store' }).then(function (r) { return r.ok ? r.json() : null; }).catch(function () { return null; })
       ]).then(function (res) {
         st.status = res[1] || {};
+        if (res[0].broken) { st.phase = 'broken'; draw('fx:retry'); return; }
         if (!res[0].ok) { st.phase = 'token'; st.error = ghErrorText(res[0].status); draw('fx:token-forget'); return; }
         st.data = res[0].data; st.sha = res[0].sha; st.phase = 'ready'; st.error = '';
         draw();
@@ -1160,6 +1172,7 @@
       st.busy = true;
       commitFontes({ data: st.data, sha: st.sha }, msg, mutate).then(function (r) {
         st.busy = false;
+        if (r.broken) { st.phase = 'broken'; st.form = null; draw('fx:retry'); return; }
         if (!r.ok) { toast(ghErrorText(r.status)); if (r.status === 401 || r.status === 403) { st.phase = 'token'; st.error = ghErrorText(r.status); draw('fx:token-forget'); } return; }
         st.data = r.data; st.sha = r.sha; st.form = null;
         toast('Salvo. O catálogo de todos vai ser atualizado em alguns minutos.');
@@ -1173,7 +1186,7 @@
       if (!s || s.url !== x.url || (x.updated && Date.parse(s.at) < Date.parse(x.updated))) return '<span class="fx-st wait">Aguardando a próxima atualização</span>';
       var when = fmtAgo(Date.parse(s.at));
       if (!s.ok) return '<span class="fx-st bad">Falhou ' + esc(when) + ': ' + esc(s.error || 'erro') + '</span>';
-      if (kind === 'm3u') return '<span class="fx-st ok">' + plural(s.added, 'canal aproveitado', 'canais aproveitados') + (s.cut ? ', ' + plural(s.cut, 'de TV paga cortado', 'de TV paga cortados') : '') + ' · ' + esc(when) + '</span>';
+      if (kind === 'm3u') return '<span class="fx-st ok">' + plural(s.added, 'canal aproveitado', 'canais aproveitados') + (s.cut ? ', ' + plural(s.cut, 'cortado pelos filtros', 'cortados pelos filtros') + ' (TV paga, adultos ou bloqueados)' : '') + ' · ' + esc(when) + '</span>';
       return '<span class="fx-st ok">' + plural(s.channels, 'canal novo', 'canais novos') + ' no guia, ' + plural(s.programs, 'programa', 'programas') + ' · ' + esc(when) + '</span>';
     }
     function sourceList(kind, title, addLabel, note) {
@@ -1198,7 +1211,7 @@
         var k = 'fx:ch:' + f.id + ':', a = adj[f.id] || {};
         return '<div class="fx-item"><div class="fx-main"><b>' + esc(f.name) + '</b>' + (f.country ? ' <small class="fx-c">' + esc(f.country) + '</small>' : '') +
           '<span class="fx-st bad">' + esc(REASON[f.reason] || 'não funcionou') + (f.at ? ' · ' + esc(fmtAgo(Date.parse(f.at))) : '') + '</span><small>' + esc(f.url) + '</small>' +
-          (a.url ? '<span class="fx-st wait">Link novo aguardando teste: ' + esc(a.url) + '</span>' : '') + '</div>' +
+          (a.url ? adminLinkHtml(st.status, f.id, a.url) : '') + '</div>' +
           '<div class="btn-row" data-memory>' +
           (f.inCatalog ? '<button class="btn f" data-key="' + k + 'show" data-act="show" data-id="' + esc(f.id) + '" data-name="' + esc(f.name) + '">Mostrar mesmo assim</button>' : '') +
           '<button class="btn f" data-key="' + k + 'url" data-act="churl" data-id="' + esc(f.id) + '" data-name="' + esc(f.name) + '">Trocar link</button>' +
@@ -1219,7 +1232,7 @@
         var a = adj[id], ch = idx.live[id], name = ch ? ch.name : id, k = 'fx:ch:' + id + ':';
         return '<div class="fx-item"><div class="fx-main"><b>' + esc(name) + '</b>' +
           (a.show ? '<span class="fx-st ok">Aparece para todos mesmo sem passar no teste</span>' : '') +
-          (a.url ? '<small>Link: ' + esc(a.url) + '</small>' : '') + (errs[id] ? '<span class="fx-st bad">' + esc(errs[id]) + '</span>' : '') + '</div>' +
+          (a.url ? adminLinkHtml(st.status, id, a.url) : '') + (errs[id] ? '<span class="fx-st bad">' + esc(errs[id]) + '</span>' : '') + '</div>' +
           '<div class="btn-row" data-memory>' +
           (a.show ? '<button class="btn f" data-key="' + k + 'show" data-act="show" data-id="' + esc(id) + '" data-name="' + esc(name) + '">Voltar a ocultar</button>' : '') +
           (a.url ? '<button class="btn f" data-key="' + k + 'unurl" data-act="unurl" data-id="' + esc(id) + '" data-name="' + esc(name) + '">Desfazer troca de link</button>' : '') +
@@ -1247,6 +1260,11 @@
           '<label class="field"><span>Chave do GitHub</span><input class="text-input f" id="fx-token" data-key="fx:token" type="password" autocomplete="off" spellcheck="false"></label>' +
           '<div class="btn-row" data-memory><button class="btn primary f" data-key="fx:token-save" data-act="token-save">Entrar</button>' +
           (ghToken() ? '<button class="btn f" data-key="fx:token-forget" data-act="token-forget">Esquecer a chave</button>' : '') + '</div></section>';
+      } else if (st.phase === 'broken') {
+        html += '<section class="cfg"><h2 class="row-title">O arquivo fontes.json está com erro</h2>' +
+          '<p class="fx-err">O arquivo fontes.json está com erro de escrita (provavelmente foi editado à mão no GitHub). Corrija o arquivo no GitHub ou volte à versão anterior no histórico dele. Enquanto isso, nada é salvo por aqui, para não apagar as fontes.</p>' +
+          '<div class="btn-row" data-memory><button class="btn primary f" data-key="fx:retry" data-act="retry">Tentar de novo</button>' +
+          '<button class="btn f" data-key="fx:token-forget" data-act="token-forget">Esquecer a chave neste aparelho</button></div></section>';
       } else if (st.phase === 'loading') {
         html += '<p class="count">Carregando as fontes…</p>';
       } else {
@@ -1274,6 +1292,7 @@
       var b = e.target.closest('[data-act]');
       if (!b) return;
       var act = b.getAttribute('data-act'), kind = b.getAttribute('data-kind'), id = b.getAttribute('data-id'), name = b.getAttribute('data-name');
+      if (act === 'retry') { load(); return; }
       if (act === 'token-save') {
         var t = ($('#fx-token', v.el).value || '').trim();
         if (!t) { toast('Cole a chave primeiro'); return; }
