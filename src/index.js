@@ -4,6 +4,7 @@ import { postDevice, getCatalog, getEpg } from './api/public.js';
 import * as guides from './api/admin-epg.js';
 import { scheduleEpgDue } from './importer/epg-jobs.js';
 import { requireAdmin } from './auth/access.js';
+import { runHealthBatch } from './health/run.js';
 import * as sources from './api/admin-sources.js';
 import * as curation from './api/admin-channels.js';
 import { publishIfDirty } from './catalog/publish.js';
@@ -32,6 +33,7 @@ const adminRoutes = [
   ['GET', /^\/api\/admin\/channels$/, curation.listChannels],
   ['POST', /^\/api\/admin\/channels\/bulk$/, curation.bulkChannels],
   ['PATCH', /^\/api\/admin\/channels\/(\d+)$/, curation.patchChannel],
+  ['POST', /^\/api\/admin\/channels\/test$/, curation.testChannelsApi],
   ['GET', /^\/api\/admin\/categories$/, curation.listCategories],
   ['PATCH', /^\/api\/admin\/categories\/(\d+)$/, curation.patchCategory],
   ['POST', /^\/api\/admin\/publish$/, curation.publishNow],
@@ -99,6 +101,7 @@ export default {
     await scheduleDue(env);
     await scheduleEpgDue(env);
     await runNextStep(env);
+    await runHealthBatch(env);
     await publishIfDirty(env);
   },
 };

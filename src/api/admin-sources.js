@@ -28,6 +28,7 @@ export async function listSources(request, env) {
   const { results } = await env.DB.prepare(`SELECT ${SOURCE_COLS},
       (SELECT COUNT(*) FROM channels c WHERE c.source_id = s.id AND c.status = 'approved' AND c.missing = 0) AS approved,
       (SELECT COUNT(*) FROM channels c WHERE c.source_id = s.id AND c.status = 'pending' AND c.missing = 0) AS pending,
+      (SELECT COUNT(*) FROM channels c WHERE c.source_id = s.id AND c.health = 'expired' AND c.status <> 'blocked' AND c.missing = 0) AS expired,
       (SELECT state FROM import_jobs j WHERE j.kind = 'm3u' AND j.source_id = s.id ORDER BY j.id DESC LIMIT 1) AS job_state
     FROM sources s ORDER BY s.name COLLATE NOCASE`).all();
   return json({ sources: results.map((s) => ({ ...s, epg_hint: s.epg_hint ? JSON.parse(s.epg_hint) : [] })) });

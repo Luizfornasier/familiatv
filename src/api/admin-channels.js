@@ -4,6 +4,8 @@ import { audit, auditStmt } from '../lib/audit.js';
 import { getSettings, setSettingStmt } from '../lib/settings.js';
 import { publishCatalog, markDirtyStmt } from '../catalog/publish.js';
 import { setHouseCode } from '../auth/device.js';
+import { HEALTH_CODES } from '../health/probe.js';
+import { testChannels, rememberOrigin, MAX_TEST_IDS } from '../health/run.js';
 
 const PAGE = 50;
 const STATUSES = ['pending', 'approved', 'blocked', 'hidden'];
@@ -24,6 +26,9 @@ function filterSql(f) {
   if (f.language) { w.push('c.language = ?'); v.push(String(f.language)); }
   if (f.source) { w.push('c.source_id = ?'); v.push(+f.source); }
   if (f.tag && TAGS.includes(f.tag)) { w.push('c.tags LIKE ?'); v.push(`%"${f.tag}"%`); }
+  if (f.health === 'untested') w.push('c.health IS NULL');
+  else if (f.health === 'problem') w.push("c.health IS NOT NULL AND c.health <> 'ok'");
+  else if (f.health && HEALTH_CODES.includes(f.health)) { w.push('c.health = ?'); v.push(f.health); }
   if (f.adult === '1' || f.adult === true) w.push('c.adult = 1');
   if (f.missing === '1' || f.missing === true) w.push('c.missing = 1');
   else if (f.missing !== 'all') w.push('c.missing = 0');
@@ -40,6 +45,7 @@ export async function listChannels(request, env, ctx, params, url) {
     SELECT c.id, c.source_id, s.name AS source_name, c.name, c.name_override, c.tvg_id, c.logo, c.logo_override, c.group_title,
            COALESCE(c.category_override, c.category_id) AS category_id, k.name AS category_name, c.country, c.language,
            c.url, c.url_override, c.status, c.adult, c.tags, c.missing, c.created_at, c.updated_at,
+           c.health, c.health_at, c.health_detail, c.health_404,
            (SELECT COUNT(*) FROM channels d WHERE d.dup_key = c.dup_key AND d.missing = 0) AS same_name
       FROM channels c
       JOIN sources s ON s.id = c.source_id
@@ -101,6 +107,7 @@ export async function patchChannel(request, env, ctx, [id], url, admin) {
     const u = optText(b.url, 2000);
     if (u && !/^https?:\/\/\S+$/i.test(u)) throw new HttpError(400, 'O link do canal precisa começar com http:// ou https://.');
     sets.push('url_override = ?'); vals.push(u);
+    sets.push('health = NULL', 'health_at = NULL', 'health_detail = NULL', 'health_404 = 0'); // link novo: testar de novo
   }
   if (b.category !== undefined) {
     if (b.category) {
@@ -216,4 +223,14 @@ export async function removeAdmin(request, env, ctx, [email], url, admin) {
 export async function getLog(request, env) {
   const { results } = await env.DB.prepare('SELECT at, actor, action, detail FROM audit_log ORDER BY id DESC LIMIT 150').all();
   return json({ log: results });
+}
+
+/** Testa a playlist dos canais escolhidos (até 20 por vez). Não muda a aprovação. */
+export async function testChannelsApi(request, env, ctx, params, url) {
+  const body = await readJson(request, 16 * 1024);
+  const ids = Array.isArray(body.ids) ? body.ids : [];
+  if (!ids.length) throw new HttpError(400, 'Escolha os canais para testar.');
+  if (ids.length > MAX_TEST_IDS) throw new HttpError(400, `Teste no máximo ${MAX_TEST_IDS} canais por vez.`);
+  await rememberOrigin(env, url.origin);
+  return json(await testChannels(env, ids, url.origin));
 }

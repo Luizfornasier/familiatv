@@ -8,11 +8,11 @@ export async function buildCatalog(env) {
   const { results } = await env.DB.prepare(`
     SELECT c.id, COALESCE(NULLIF(c.name_override, ''), c.name) AS name, COALESCE(NULLIF(c.logo_override, ''), c.logo) AS logo,
            COALESCE(c.category_override, c.category_id) AS cat, c.country, c.language, c.adult, c.tvg_id,
-           COALESCE(NULLIF(c.url_override, ''), c.url) AS url, c.user_agent, c.referrer
+           COALESCE(NULLIF(c.url_override, ''), c.url) AS url, c.user_agent, c.referrer, c.health
       FROM channels c
       JOIN sources s ON s.id = c.source_id AND s.active = 1
       LEFT JOIN categories k ON k.id = COALESCE(c.category_override, c.category_id)
-     WHERE c.status = 'approved' AND c.missing = 0 AND COALESCE(k.hidden, 0) = 0
+     WHERE c.status = 'approved' AND c.missing = 0 AND c.health_404 < 2 AND COALESCE(k.hidden, 0) = 0
      ORDER BY COALESCE(k.sort, 0), k.name COLLATE NOCASE, name COLLATE NOCASE, c.id`).all();
 
   const seenUrl = new Set();
@@ -27,6 +27,7 @@ export async function buildCatalog(env) {
     if (r.country) ch.country = r.country;
     if (r.language) ch.lang = r.language;
     if (r.tvg_id) ch.tvg = r.tvg_id;
+    if (r.health && r.health !== 'ok') ch.health = r.health; // aviso na TV; o player ainda tenta
     channels.push(ch);
   }
 
