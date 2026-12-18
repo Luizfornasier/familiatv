@@ -296,7 +296,7 @@ async function buildLive(state) {
   }).sort((a, b) => (priority.has(b.code) - priority.has(a.code)) || b.count - a.count);
 
   // guia só dos países prioritários (o coletor leva tempo por canal)
-  await writeEpgChannels(guides, new Set(list.filter((c) => priority.has(c.country)).map((c) => c.id)));
+  await writeEpgChannels(guides, new Set(list.filter((c) => priority.has(c.country) || c.pt).map((c) => c.id)));
 
   const web = list.filter((c) => c.streams.some((s) => s.web)).length;
   const official = list.filter((c) => c.official).length;
@@ -714,12 +714,16 @@ async function wbget(ids, props) {
 const pickLabel = (obj) => obj && ((obj['pt-br'] || obj.pt || obj.en || {}).value || null);
 
 /** "filme de terror" → "Terror" (combina com os gêneros do TMDB) */
+const GENRE_FIX = { 'comédia cinematográfica': 'Comédia', 'sobre crimes': 'Crime', 'dramático': 'Drama', 'de drama': 'Drama', 'policial': 'Crime', 'de ação': 'Ação', 'cinebiografia': 'Biografia' };
 function genreName(label) {
   if (!label) return null;
   let g = label.replace(/^(filme|filmes|cinema)\s+(de\s+|do\s+|da\s+)?/i, '').trim();
   if (!g) return null;
+  if (GENRE_FIX[g.toLowerCase()]) return GENRE_FIX[g.toLowerCase()];
   return g.charAt(0).toUpperCase() + g.slice(1);
 }
+// gêneros que ficam fora de um app de família (o WikiFlix também tira propaganda)
+const BLOCKED_GENRE = /pornogr|er[óo]tic|sexploitation|propaganda|hentai|snuff/i;
 
 async function buildWikidata(state) {
   const cfg = config.wikidata;
@@ -795,14 +799,21 @@ async function buildWikidata(state) {
   for (let i = 0; i < genreIds.length; i += 50) {
     try {
       const ents = await wbget(genreIds.slice(i, i + 50), 'labels');
-      for (const [id, e] of Object.entries(ents)) state.wdLabels[id] = genreName(pickLabel(e.labels)) || '';
+      for (const [id, e] of Object.entries(ents)) {
+        state.wdLabels[id] = genreName(pickLabel(e.labels)) || '';
+        if (e.labels && e.labels.en && BLOCKED_GENRE.test(e.labels.en.value)) state.wdLabels[id] = 'Propaganda/erótico';
+      }
       await sleep(1000);
     } catch { /* fica para depois */ }
   }
   log(`Wikidata: ${done} fichas atualizadas, ${stale.length - done} ficam para a próxima execução.`);
 
   // sem ficha ainda (título em português), o filme espera a próxima execução
-  return legal.filter((f) => state.wd[f.qid] && (state.wd[f.qid].label || state.wd[f.qid].en)).map((f) => {
+  const blockedGenre = (f) => ((state.wd[f.qid] || {}).genres || []).some((g) => BLOCKED_GENRE.test(state.wdLabels[g] || '') || BLOCKED_GENRE.test(g));
+  const ready = legal.filter((f) => state.wd[f.qid] && (state.wd[f.qid].label || state.wd[f.qid].en));
+  const out = ready.filter((f) => !blockedGenre(f));
+  log(`Wikidata: ${ready.length - out.length} filmes de propaganda, eróticos ou pornográficos ficam de fora.`);
+  return out.map((f) => {
     const w = state.wd[f.qid] || {};
     const video = f.videos.find((v) => /\.(mp4|webm)$/i.test(v)) || f.videos.find((v) => /\.og[gv]$/i.test(v)) || null;
     return {
