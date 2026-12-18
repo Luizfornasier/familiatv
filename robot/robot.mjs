@@ -54,7 +54,7 @@ const CATEGORY_PT = {
 
 /** Testa um link de transmissão. Lê só o começo da resposta. */
 async function testStream(s) {
-  const headers = { Origin: 'https://tela-livre.github.io' };
+  const headers = { Origin: 'https://familiatv.github.io' };
   if (s.referrer) headers.Referer = s.referrer;
   if (s.user_agent) headers['User-Agent'] = s.user_agent;
   const result = { status: 0, ok: false, cors: null };
@@ -85,102 +85,183 @@ async function testStream(s) {
   return result;
 }
 
-async function buildLive() {
-  const { countries, languages, concurrency } = config.live;
-  log('TV ao vivo: baixando listas do iptv-org…');
+/** Lê uma playlist M3U: [{name, tvgId, logo, group, url, referrer, userAgent}] */
+function parseM3U(text) {
+  const out = [];
+  let cur = null;
+  for (const raw of text.replace(/\r/g, '').split('\n')) {
+    const line = raw.trim();
+    if (!line) continue;
+    if (line.startsWith('#EXTINF')) {
+      const attr = (k) => { const m = line.match(new RegExp(`${k}="([^"]*)"`)); return m ? m[1] : ''; };
+      cur = { name: line.slice(line.lastIndexOf(',') + 1).trim(), tvgId: attr('tvg-id'), logo: attr('tvg-logo'), group: attr('group-title') };
+    } else if (line.startsWith('#EXTVLCOPT:http-referrer=') && cur) cur.referrer = line.split('=').slice(1).join('=');
+    else if (line.startsWith('#EXTVLCOPT:http-user-agent=') && cur) cur.userAgent = line.split('=').slice(1).join('=');
+    else if (!line.startsWith('#') && cur) { out.push({ ...cur, url: line }); cur = null; }
+  }
+  return out;
+}
+
+/** Link de YouTube "watch?v=" vira player embutido. */
+function youtubeEmbed(url) {
+  const m = url.match(/(?:youtube\.com\/watch\?v=|youtu\.be\/|youtube\.com\/live\/)([\w-]{6,})/);
+  return m ? `https://www.youtube.com/embed/${m[1]}` : null;
+}
+
+// Canais gratuitos oficiais (FAST): plataformas que licenciam e distribuem de graça, com anúncios
+const OFFICIAL_FREE = /pluto\.tv|plutotv|samsung|jmp2\.uk|plex\.tv|amagi\.tv|wurl\.(com|tv)|rakuten|xumo|roku|lgchannels|stingray|tubi|runtime\.tv|filmrise|redbox/i;
+const isOfficialFree = (url, name) => OFFICIAL_FREE.test(url) || /pluto tv/i.test(name || '');
+
+async function buildLive(state) {
+  const cfg = config.live;
+  const all = cfg.countries === 'all';
+  const priority = new Set(cfg.priorityCountries || ['BR']);
+  log(`TV ao vivo: baixando listas do iptv-org (${all ? 'todos os países, como no index.m3u' : cfg.countries.join(', ')})…`);
   const [channels, streams, logos, categories, feeds] = await Promise.all(
-    ['channels', 'streams', 'logos', 'categories', 'feeds'].map((n) => getJSON(`${IPTV}/${n}.json`, { timeout: 60000 })),
+    ['channels', 'streams', 'logos', 'categories', 'feeds'].map((n) => getJSON(`${IPTV}/${n}.json`, { timeout: 90000 })),
   );
-  // opcionais: se faltarem, o resto segue
   const blocklist = await getJSON(`${IPTV}/blocklist.json`, { timeout: 60000 }).catch(() => []);
-  const guides = await getJSON(`${IPTV}/guides.json`, { timeout: 60000 }).catch(() => []);
+  const guides = await getJSON(`${IPTV}/guides.json`, { timeout: 90000 }).catch(() => []);
   const countryList = await getJSON(`${IPTV}/countries.json`, { timeout: 60000 }).catch(() => []);
   const blocked = new Set(blocklist.map((b) => b.channel));
 
   const byLanguage = new Set(
-    feeds.filter((f) => (f.languages || []).some((l) => languages.includes(l))).map((f) => f.channel),
+    feeds.filter((f) => (f.languages || []).some((l) => (cfg.languages || []).includes(l))).map((f) => f.channel),
   );
+  const speaksPt = new Set(feeds.filter((f) => (f.languages || []).includes('por')).map((f) => f.channel));
+  const allById = new Map(channels.map((c) => [c.id, c]));
   const chosen = new Map();
+  let payCut = 0;
   for (const c of channels) {
-    if (c.is_nsfw || c.closed || blocked.has(c.id) || isPayTv(c.name)) continue;
-    if (countries.includes(c.country) || byLanguage.has(c.id)) chosen.set(c.id, c);
+    if (c.is_nsfw || c.closed || blocked.has(c.id)) continue;
+    if (isPayTv(c.name)) { payCut++; continue; }
+    if (all || cfg.countries.includes(c.country) || byLanguage.has(c.id)) chosen.set(c.id, c);
   }
-  if (blocked.size) log(`TV ao vivo: ${blocked.size} canais na lista de bloqueio do iptv-org ficam de fora.`);
+  log(`TV ao vivo: ${blocked.size} canais na lista de bloqueio do iptv-org e ${payCut} de TV por assinatura ficam de fora.`);
 
-  const candidates = streams.filter((s) => s.channel && chosen.has(s.channel) && /^https?:\/\//.test(s.url));
-  log(`TV ao vivo: ${chosen.size} canais, ${candidates.length} links para testar…`);
+  // links: os do iptv-org + listas extras (Free-TV), cada um ligado a um canal
+  const candidates = [];
+  const extraChannels = new Map(); // canais que só existem nas listas extras
+  const pushStream = (chId, s, source) => candidates.push({ chId, s, source });
 
-  let done = 0;
-  const tested = await pool(candidates, concurrency, async (s) => {
-    const r = await testStream(s);
-    if (++done % 50 === 0) log(`  testados ${done}/${candidates.length}`);
-    return { s, r };
+  for (const s of streams) {
+    if (!/^https?:\/\//.test(s.url)) continue;
+    if (s.channel) {
+      if (chosen.has(s.channel)) pushStream(s.channel, s, 'iptv-org');
+    } else if (all && s.title && !isPayTv(s.title)) {
+      // link sem canal cadastrado (o index.m3u também traz esses)
+      const id = `iptv:${norm(s.title).replace(/\s+/g, '-')}`;
+      if (!extraChannels.has(id)) extraChannels.set(id, { id, name: s.title.replace(/\s*\(\d+p\)\s*$/, '').replace(/\s*\[[^\]]*\]\s*$/, ''), country: null, categories: [], logo: null });
+      pushStream(id, s, 'iptv-org');
+    }
+  }
+
+  const nameToCode = new Map(countryList.map((c) => [norm(c.name), c.code]));
+  for (const pl of cfg.extraPlaylists || []) {
+    try {
+      const res = await http(pl.url, { timeout: 60000 });
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      const entries = parseM3U(await res.text());
+      let added = 0;
+      for (const e of entries) {
+        if (!/^https?:\/\//.test(e.url) || isPayTv(e.name)) continue;
+        const tvg = (e.tvgId || '').split('@')[0];
+        const s = { url: youtubeEmbed(e.url) || e.url, quality: null, referrer: e.referrer, user_agent: e.userAgent, labels: [], title: e.name, youtube: !!youtubeEmbed(e.url) };
+        if (tvg && chosen.has(tvg)) { pushStream(tvg, s, pl.name); added++; continue; }
+        if (tvg && allById.has(tvg)) continue; // canal existe mas foi filtrado (bloqueio, adulto, fora dos países)
+        const code = nameToCode.get(norm(e.group)) || null;
+        if (!all && !(code && cfg.countries.includes(code))) continue;
+        const id = `${pl.name.toLowerCase()}:${norm(e.name).replace(/\s+/g, '-')}`;
+        if (!extraChannels.has(id)) extraChannels.set(id, { id, name: e.name, country: code, categories: [], logo: e.logo || null });
+        pushStream(id, s, pl.name);
+        added++;
+      }
+      log(`TV ao vivo: lista ${pl.name}: ${entries.length} entradas, ${added} aproveitadas.`);
+    } catch (err) {
+      log(`TV ao vivo: lista ${pl.name} falhou (${err.message}).`);
+    }
+  }
+
+  // tira links repetidos no mesmo canal
+  const seen = new Set();
+  const unique = candidates.filter((c) => { const k = `${c.chId}|${c.s.url}`; if (seen.has(k)) return false; seen.add(k); return true; });
+  const countryOf = (chId) => (chosen.get(chId) || extraChannels.get(chId) || {}).country;
+
+  // teste: países prioritários todo dia; os outros quando o último teste tem mais de N dias
+  state.tests ||= {};
+  const needTest = unique.filter((c) => !c.s.youtube && (priority.has(countryOf(c.chId)) || olderThan(state.tests[c.s.url] && state.tests[c.s.url].at, cfg.retestDays || 3)));
+  needTest.sort((a, b) => (priority.has(countryOf(b.chId)) - priority.has(countryOf(a.chId))) ||
+    (Date.parse((state.tests[a.s.url] || {}).at || 0) - Date.parse((state.tests[b.s.url] || {}).at || 0)));
+  log(`TV ao vivo: ${chosen.size + extraChannels.size} canais, ${unique.length} links; ${needTest.length} para testar hoje (limite de ${cfg.testBudgetMinutes} min)…`);
+
+  const deadline = Date.now() + (cfg.testBudgetMinutes || 15) * 60000;
+  let done = 0, skipped = 0;
+  await pool(needTest, cfg.concurrency, async (c) => {
+    if (Date.now() > deadline) { skipped++; return; }
+    const r = await testStream(c.s);
+    state.tests[c.s.url] = { at: new Date().toISOString(), ok: r.ok, status: r.status, cors: r.cors };
+    if (++done % 500 === 0) log(`  testados ${done}/${needTest.length}`);
   });
+  if (skipped) log(`TV ao vivo: ${skipped} links ficaram para o próximo teste (tempo esgotado).`);
+  // esquece testes de links que sumiram da lista
+  const live = new Set(unique.map((c) => c.s.url));
+  for (const u of Object.keys(state.tests)) if (!live.has(u)) delete state.tests[u];
 
   const logoFor = new Map();
   for (const l of logos) {
-    if (!chosen.has(l.channel)) continue;
     const prev = logoFor.get(l.channel);
     const score = (l.feed ? 0 : 2) + (l.in_use ? 1 : 0) + (/png|svg/i.test(l.format || '') ? 1 : 0);
     if (!prev || score > prev.score) logoFor.set(l.channel, { url: l.url, score });
   }
 
   const out = new Map();
-  for (const item of tested) {
-    if (!item) continue;
-    const { s, r } = item;
-    const geo = (s.labels || []).some((l) => /geo/i.test(l));
-    // Mantém: respondeu OK, ou foi recusado (403/451) — o teste roda nos EUA e
-    // muitos canais brasileiros só liberam acesso do Brasil.
-    const likelyGeo = r.status === 403 || r.status === 451 || (geo && r.status !== 404);
-    if (!r.ok && !likelyGeo) continue;
-
+  for (const { chId, s, source } of unique) {
+    const r = state.tests[s.url] || null; // null = ainda não testado
+    if (r) {
+      const geo = (s.labels || []).some((l) => /geo/i.test(l));
+      const likelyGeo = r.status === 403 || r.status === 451 || (geo && r.status !== 404);
+      if (!r.ok && !likelyGeo) continue;
+    }
     const needsHeaders = !!(s.referrer || s.user_agent);
     const insecure = s.url.startsWith('http:');
     const stream = {
-      type: 'hls',
+      type: s.youtube ? 'youtube' : 'hls',
       url: s.url,
       quality: s.quality || null,
-      verified: r.ok,
-      // false = o navegador não consegue tocar (http em site https, cabeçalho especial ou sem CORS)
-      web: !(needsHeaders || insecure || (r.ok && r.cors === false)),
+      verified: s.youtube || !r ? null : r.ok,
+      web: s.youtube ? true : !(needsHeaders || insecure || (r && r.ok && r.cors === false)),
+      source,
     };
+    if (isOfficialFree(s.url, s.title)) stream.official = true;
     if (needsHeaders) stream.headers = { referrer: s.referrer || null, userAgent: s.user_agent || null };
 
-    const c = chosen.get(s.channel);
-    if (!out.has(c.id)) {
-      out.set(c.id, {
-        id: c.id,
+    if (!out.has(chId)) {
+      const c = chosen.get(chId) || extraChannels.get(chId);
+      out.set(chId, {
+        id: chId,
         name: c.name,
-        country: c.country,
+        country: c.country || null,
         categories: (c.categories || []).filter((k) => CATEGORY_PT[k]),
-        logo: logoFor.get(c.id)?.url || null,
+        logo: (logoFor.get(chId) && logoFor.get(chId).url) || c.logo || null,
         streams: [],
       });
     }
-    out.get(c.id).streams.push(stream);
+    out.get(chId).streams.push(stream);
   }
 
   // lives oficiais do YouTube (lista do config)
   for (const y of config.youtube || []) {
     if (!y || !y.channelId) continue;
-    const yt = {
-      type: 'youtube',
-      url: `https://www.youtube.com/embed/live_stream?channel=${encodeURIComponent(y.channelId)}`,
-      quality: null,
-      verified: null,
-      web: true,
-    };
-    if (out.has(y.id)) {
-      out.get(y.id).streams.push(yt);
-    } else {
-      const base = chosen.get(y.id);
+    const yt = { type: 'youtube', url: `https://www.youtube.com/embed/live_stream?channel=${encodeURIComponent(y.channelId)}`, quality: null, verified: null, web: true, source: 'config', official: true };
+    if (out.has(y.id)) out.get(y.id).streams.push(yt);
+    else {
+      const base = allById.get(y.id);
       out.set(y.id || `yt-${y.channelId}`, {
         id: y.id || `yt-${y.channelId}`,
         name: y.name || (base && base.name) || 'Canal do YouTube',
         country: y.country || (base && base.country) || 'BR',
         categories: (y.categories || (base && base.categories) || []).filter((k) => CATEGORY_PT[k]),
-        logo: y.logo || logoFor.get(y.id)?.url || null,
+        logo: y.logo || (logoFor.get(y.id) && logoFor.get(y.id).url) || null,
         streams: [yt],
       });
     }
@@ -195,7 +276,9 @@ async function buildLive() {
     const best = (playable.length ? playable : ch.streams).reduce((m, s) => Math.max(m, qNum(s.quality)), 0);
     ch.quality = best ? `${best}p` : null;
     ch.online = ch.streams.some((s) => s.verified === true);
+    if (ch.streams.some((s) => s.official)) ch.official = true;
     if (CHANNEL_KIDS(ch)) ch.kids = true;
+    if (speaksPt.has(ch.id) || /portugu|brasil|brazil/i.test(ch.name)) ch.pt = true;
   }
   list.sort((a, b) => a.name.localeCompare(b.name, 'pt-BR'));
 
@@ -204,16 +287,20 @@ async function buildLive() {
     .filter((k) => used.has(k.id))
     .map((k) => ({ id: k.id, name: CATEGORY_PT[k.id] || k.name }))
     .sort((a, b) => a.name.localeCompare(b.name, 'pt-BR'));
-  const usedCountries = new Set(list.map((c) => c.country));
-  const countriesOut = [...usedCountries].map((code) => {
+  const count = {};
+  for (const c of list) count[c.country || '??'] = (count[c.country || '??'] || 0) + 1;
+  const countriesOut = Object.keys(count).map((code) => {
+    if (code === '??') return { code: '??', name: 'Sem país definido', flag: '', count: count[code] };
     const c = countryList.find((x) => x.code === code);
-    return { code, name: COUNTRY_PT[code] || (c && c.name) || code, flag: (c && c.flag) || '' };
-  }).sort((a, b) => (a.code === 'BR' ? -1 : b.code === 'BR' ? 1 : a.name.localeCompare(b.name, 'pt-BR')));
+    return { code, name: COUNTRY_PT[code] || regionPt(code) || (c && c.name) || code, flag: (c && c.flag) || '', count: count[code] };
+  }).sort((a, b) => (priority.has(b.code) - priority.has(a.code)) || b.count - a.count);
 
-  await writeEpgChannels(guides, new Set(list.map((c) => c.id)));
+  // guia só dos países prioritários (o coletor leva tempo por canal)
+  await writeEpgChannels(guides, new Set(list.filter((c) => priority.has(c.country)).map((c) => c.id)));
 
   const web = list.filter((c) => c.streams.some((s) => s.web)).length;
-  log(`TV ao vivo: ${list.length} canais mantidos (${web} tocam no navegador).`);
+  const official = list.filter((c) => c.official).length;
+  log(`TV ao vivo: ${list.length} canais mantidos (${web} tocam no navegador, ${official} grátis oficiais, ${countriesOut.length} países).`);
   return { categories: cats, countries: countriesOut, channels: list };
 }
 
@@ -229,6 +316,8 @@ function isPayTv(name = '') {
   });
 }
 
+const regionNames = (() => { try { return new Intl.DisplayNames(['pt-BR'], { type: 'region' }); } catch { return null; } })();
+const regionPt = (code) => { try { return regionNames ? regionNames.of(code) : null; } catch { return null; } };
 const COUNTRY_PT = { BR: 'Brasil', PT: 'Portugal', AO: 'Angola', MZ: 'Moçambique', CV: 'Cabo Verde', US: 'Estados Unidos', GB: 'Reino Unido', ES: 'Espanha', FR: 'França', IT: 'Itália', DE: 'Alemanha', AR: 'Argentina', MX: 'México' };
 const CHANNEL_KIDS = (ch) => ch.categories.some((k) => config.live.kidsCategories.includes(k));
 
@@ -362,7 +451,7 @@ async function fetchItem(id) {
   };
 }
 
-async function buildArchive(state) {
+async function buildArchive(state, extraIds = []) {
   const items = new Map(); // id -> { meta, collections:Set, popularity }
   const add = (doc, collId) => {
     const prev = items.get(doc.identifier);
@@ -371,6 +460,7 @@ async function buildArchive(state) {
   };
 
   for (const c of config.collections) {
+    if (c.virtual) continue;
     try {
       const docs = await searchArchive(`${c.query || `collection:(${c.id})`} AND mediatype:(movies)`, c.max);
       log(`Archive: ${c.label} → ${docs.length} itens`);
@@ -394,9 +484,13 @@ async function buildArchive(state) {
     }
   }
 
+  for (const x of extraIds) add({ identifier: x.id, downloads: x.pop || 0 }, 'wikidata');
+
   state.meta ||= {};
   const list = [...items.values()];
-  const toFetch = list.filter((it) => olderThan(state.meta[it.id]?.fetchedAt, config.metadataRefreshDays));
+  const toFetch = list.filter((it) => olderThan(state.meta[it.id]?.fetchedAt, config.metadataRefreshDays))
+    .sort((a, b) => (state.meta[a.id] ? 1 : 0) - (state.meta[b.id] ? 1 : 0) || b.popularity - a.popularity)
+    .slice(0, config.archiveFetchPerRun || 1500);
   log(`Archive: ${list.length} itens no total, ${toFetch.length} precisam de dados novos…`);
   let done = 0;
   await pool(toFetch, config.archiveConcurrency, async (it) => {
@@ -592,6 +686,168 @@ async function subsFromTranslation(entries, state) {
 }
 
 // ======================================================================
+// Wikidata / WikiFlix: filmes em domínio público ou com licença livre
+// ======================================================================
+
+const WD_SPARQL = process.env.WD_SPARQL || 'https://query.wikidata.org/sparql';
+const WD_API = process.env.WD_API || 'https://www.wikidata.org/w/api.php';
+const COMMONS = process.env.COMMONS_BASE || 'https://commons.wikimedia.org';
+const PUBLIC_DOMAIN = 'Q19652';
+
+async function sparql(query) {
+  const res = await http(WD_SPARQL, {
+    method: 'POST',
+    timeout: 120000,
+    headers: { 'Content-Type': 'application/x-www-form-urlencoded', Accept: 'application/sparql-results+json' },
+    body: new URLSearchParams({ query }).toString(),
+  });
+  if (!res.ok) throw new Error(`SPARQL HTTP ${res.status}`);
+  return (await res.json()).results.bindings;
+}
+
+async function wbget(ids, props) {
+  const q = new URLSearchParams({ action: 'wbgetentities', ids: ids.join('|'), props, languages: 'pt-br|pt|en', format: 'json' });
+  const data = await getJSON(`${WD_API}?${q}`, { timeout: 60000 });
+  return data.entities || {};
+}
+
+const pickLabel = (obj) => obj && ((obj['pt-br'] || obj.pt || obj.en || {}).value || null);
+
+/** "filme de terror" → "Terror" (combina com os gêneros do TMDB) */
+function genreName(label) {
+  if (!label) return null;
+  let g = label.replace(/^(filme|filmes|cinema)\s+(de\s+|do\s+|da\s+)?/i, '').trim();
+  if (!g) return null;
+  return g.charAt(0).toUpperCase() + g.slice(1);
+}
+
+async function buildWikidata(state) {
+  const cfg = config.wikidata;
+  if (!cfg || !cfg.enabled) return [];
+  log('Wikidata: buscando filmes com vídeo livre (base do WikiFlix)…');
+  const rows = await sparql(`SELECT ?film ?video ?ia ?status ?license ?date ?image ?dur WHERE {
+    VALUES ?type { wd:Q11424 wd:Q24862 wd:Q202866 wd:Q506240 wd:Q93204 }
+    ?film wdt:P31 ?type .
+    { ?film wdt:P10 ?video . } UNION { ?film wdt:P724 ?ia . }
+    OPTIONAL { ?film wdt:P6216 ?status . }
+    OPTIONAL { ?film wdt:P275 ?license . }
+    OPTIONAL { ?film wdt:P577 ?date . }
+    OPTIONAL { ?film wdt:P18 ?image . }
+    OPTIONAL { ?film wdt:P2047 ?dur . }
+  }`);
+  const qidOf = (u) => String(u).split('/').pop();
+  const films = new Map();
+  for (const b of rows) {
+    const q = qidOf(b.film.value);
+    const f = films.get(q) || { qid: q, videos: [], ia: [], status: new Set(), licenses: new Set(), year: null, image: null, dur: null };
+    if (b.video) { const v = b.video.value.replace(/^http:/, 'https:'); if (!f.videos.includes(v)) f.videos.push(v); }
+    if (b.ia && !f.ia.includes(b.ia.value)) f.ia.push(b.ia.value);
+    if (b.status) f.status.add(qidOf(b.status.value));
+    if (b.license) f.licenses.add(qidOf(b.license.value));
+    if (b.date) { const y = parseInt(b.date.value.slice(0, 4), 10); if (y && (!f.year || y < f.year)) f.year = y; }
+    if (b.image && !f.image) f.image = b.image.value.replace(/^http:/, 'https:');
+    if (b.dur && !f.dur) f.dur = Math.round(parseFloat(b.dur.value) * 60) || null;
+    films.set(q, f);
+  }
+  // só o que é livre: domínio público, licença livre, ou vídeo no Commons (que só aceita obras livres)
+  const legal = [...films.values()].filter((f) => {
+    const free = [...f.licenses].some((l) => l !== PUBLIC_DOMAIN);
+    const pd = f.status.has(PUBLIC_DOMAIN) || f.licenses.has(PUBLIC_DOMAIN);
+    if (f.status.size && !pd && !free) return false; // marcado como protegido
+    f.free = free;
+    return pd || free || f.videos.length > 0;
+  });
+  log(`Wikidata: ${films.size} filmes com vídeo, ${legal.length} livres.`);
+
+  // rótulos em português, descrição, gêneros e fama (nº de Wikipédias)
+  state.wd ||= {};
+  state.wdLabels ||= {};
+  const stale = legal.filter((f) => olderThan(state.wd[f.qid] && state.wd[f.qid].at, 30)).map((f) => f.qid);
+  const batches = [];
+  for (let i = 0; i < stale.length; i += 50) batches.push(stale.slice(i, i + 50));
+  let done = 0;
+  for (const ids of batches.slice(0, cfg.labelBatchesPerRun || 120)) {
+    try {
+      const ents = await wbget(ids, 'labels|descriptions|claims|sitelinks');
+      for (const id of ids) {
+        const e = ents[id];
+        if (!e) continue;
+        const claim = (p) => ((e.claims && e.claims[p]) || []).map((c) => c.mainsnak && c.mainsnak.datavalue && c.mainsnak.datavalue.value).filter(Boolean);
+        state.wd[id] = {
+          at: new Date().toISOString(),
+          label: pickLabel(e.labels),
+          en: e.labels && e.labels.en ? e.labels.en.value : null,
+          desc: pickLabel(e.descriptions),
+          genres: claim('P136').map((v) => v.id).filter(Boolean).slice(0, 4),
+          pop: e.sitelinks ? Object.keys(e.sitelinks).length : 0,
+        };
+      }
+      done += ids.length;
+      await sleep(300);
+    } catch (err) {
+      log(`Wikidata: falha num lote de rótulos (${err.message}).`);
+    }
+  }
+  const genreIds = [...new Set(Object.values(state.wd).flatMap((x) => x.genres || []))].filter((g) => !state.wdLabels[g]);
+  for (let i = 0; i < genreIds.length; i += 50) {
+    try {
+      const ents = await wbget(genreIds.slice(i, i + 50), 'labels');
+      for (const [id, e] of Object.entries(ents)) state.wdLabels[id] = genreName(pickLabel(e.labels)) || '';
+    } catch { /* fica para depois */ }
+  }
+  log(`Wikidata: ${done} fichas atualizadas, ${stale.length - done} ficam para a próxima execução.`);
+
+  return legal.map((f) => {
+    const w = state.wd[f.qid] || {};
+    const video = f.videos.find((v) => /\.(mp4|webm)$/i.test(v)) || f.videos.find((v) => /\.og[gv]$/i.test(v)) || null;
+    return {
+      qid: f.qid,
+      title: w.label || w.en || f.qid,
+      original: w.en || null,
+      desc: w.desc || '',
+      genres: (w.genres || []).map((g) => state.wdLabels[g]).filter(Boolean),
+      year: f.year,
+      poster: f.image ? `${f.image}?width=640` : null,
+      video,
+      ia: f.ia[0] || null,
+      free: f.free,
+      duration: f.dur,
+      pop: w.pop || 0,
+    };
+  });
+}
+
+/** Ficha do Wikidata no formato que o app usa (mesmo do TMDB). */
+function wdInfo(f) {
+  return { title: f.title, original: f.original, overview: f.desc || null, genres: f.genres, cast: [], poster: f.poster, backdrop: f.poster, year: f.year, source: 'wikidata' };
+}
+
+/** Legenda em português do próprio Wikimedia Commons (páginas TimedText). */
+async function subsFromCommons(entries, state) {
+  const cfg = config.wikidata;
+  const todo = entries
+    .filter((e) => e.meta.commons && !state.subs[e.id]?.pt && olderThan(state.subs[e.id]?.triedCommons, 30))
+    .sort((a, b) => b.popularity - a.popularity)
+    .slice(0, (cfg && cfg.subtitleLookupsPerRun) || 300);
+  let n = 0;
+  await pool(todo, 4, async (e) => {
+    state.subs[e.id] = { ...(state.subs[e.id] || {}), triedCommons: new Date().toISOString() };
+    const file = decodeURIComponent(e.meta.video.split('/Special:FilePath/')[1] || '').replace(/_/g, ' ');
+    if (!file) return;
+    try {
+      const q = new URLSearchParams({ action: 'query', list: 'allpages', apnamespace: '710', apprefix: file, aplimit: '50', format: 'json' });
+      const data = await getJSON(`${COMMONS}/w/api.php?${q}`, { timeout: 30000 });
+      const pages = ((data.query && data.query.allpages) || []).map((p) => p.title);
+      const pt = pages.find((t) => /\.pt-br\.srt$/i.test(t)) || pages.find((t) => /\.pt\.srt$/i.test(t));
+      if (!pt) return;
+      const text = await downloadText(`${COMMONS}/w/index.php?title=${encodeURIComponent(pt)}&action=raw`);
+      if (await saveSubtitle(e.id, parseSubtitle(text), 'commons', state)) n++;
+    } catch { /* tenta de novo outro dia */ }
+  });
+  log(`Legendas: ${n} vindas do Wikimedia Commons.`);
+}
+
+// ======================================================================
 // TMDB: gênero, sinopse em português, elenco e capas
 // ======================================================================
 
@@ -599,7 +855,7 @@ async function enrichTmdb(movies, series, state) {
   const key = process.env.TMDB_API_KEY;
   state.tmdb ||= {};
   const attach = () => {
-    for (const m of movies) { const c = state.tmdb[`m:${m.id}`]; if (c && c.data) m.tmdb = c.data; }
+    for (const m of movies) { const c = state.tmdb[`m:${m.id}`]; if (c && c.data) m.tmdb = { ...c.data, genres: c.data.genres.length ? c.data.genres : (m.tmdb && m.tmdb.genres) || [] }; }
     for (const s of series) { const c = state.tmdb[`s:${norm(s.title)}`]; if (c && c.data) s.tmdb = c.data; }
   };
   if (!key) {
@@ -684,7 +940,7 @@ function assemble(entries, state) {
       title: e.meta.title,
       year: e.meta.year,
       desc: e.meta.desc,
-      poster: `${ARCHIVE}/services/img/${encodeURIComponent(e.id)}`,
+      poster: e.meta.poster || (e.meta.commons ? null : `${ARCHIVE}/services/img/${encodeURIComponent(e.id)}`),
       video: e.meta.video,
       videoLow: e.meta.videoLow || null,
       duration: e.meta.duration,
@@ -740,7 +996,7 @@ async function main() {
   let live = previous.live || { categories: [], countries: [], channels: [] };
   if (!ONLY.length || ONLY.includes('live')) {
     try {
-      live = await buildLive();
+      live = await buildLive(state);
     } catch (err) {
       log(`TV ao vivo: falhou (${err.message}); mantendo a lista anterior.`);
     }
@@ -749,15 +1005,38 @@ async function main() {
   let vod = { movies: previous.movies || [], series: previous.series || [], collections: previous.collections || [], genres: previous.genres || [] };
   if (!ONLY.length || ONLY.includes('vod')) {
     try {
-      const entries = await buildArchive(state);
+      let wd = [];
+      try { wd = await buildWikidata(state); } catch (err) { log(`Wikidata: falhou (${err.message}); seguindo sem ele.`); }
+      const wdByIa = new Map(wd.filter((f) => f.ia).map((f) => [f.ia, f]));
+      const entries = await buildArchive(state, wd.filter((f) => !f.video && f.ia).map((f) => ({ id: f.ia, pop: f.pop })));
+      // filmes com vídeo no Commons entram direto, sem passar pelo Archive
+      for (const f of wd.filter((x) => x.video)) {
+        if (f.ia && entries.some((e) => e.id === f.ia)) continue;
+        entries.push({
+          id: `wd-${f.qid}`, collections: new Set(['wikidata']), popularity: f.pop, commons: true,
+          meta: { title: f.title, year: f.year, desc: f.desc, video: f.video, videoLow: null, duration: f.duration, language: null, subtitleFiles: [], poster: f.poster, commons: true },
+        });
+      }
       const typeOf = Object.fromEntries(config.collections.map((c) => [c.id, c.type]));
       for (const e of entries) e.kind = [...e.collections].some((c) => typeOf[c] === 'movie') ? 'movie' : 'episode';
       if (entries.length) {
         const wantEnglish = !!process.env.LIBRETRANSLATE_URL;
         await subsFromArchive(entries, state);
+        await subsFromCommons(entries, state);
         await subsFromOpenSubtitles(entries, state, wantEnglish);
         await subsFromTranslation(entries, state);
         vod = assemble(entries, state);
+        // ficha do Wikidata (título em português, gêneros) e marca de licença livre
+        const wdByQid = new Map(wd.map((f) => [`wd-${f.qid}`, f]));
+        for (const m of vod.movies) {
+          const f = wdByQid.get(m.id) || wdByIa.get(m.id);
+          if (!f) continue;
+          m.qid = f.qid;
+          if (f.free) m.free = true;
+          if (!m.year && f.year) m.year = f.year;
+          m.tmdb = wdInfo(f);
+          if (!m.collections.includes('wikidata')) m.collections.push('wikidata');
+        }
         await enrichTmdb(vod.movies, vod.series, state);
         keepPublicDomain(vod);
         vod.genres = genreList(vod.movies, vod.series);
@@ -783,7 +1062,7 @@ function keepPublicDomain(vod) {
   const yearOf = (x, fallback) => x.year || (x.tmdb && x.tmdb.year) || fallback || null;
   const ok = (y) => !!y && y <= maxYear;
   const before = { m: vod.movies.length, s: vod.series.length };
-  vod.movies = vod.movies.filter((m) => ok(yearOf(m)));
+  vod.movies = vod.movies.filter((m) => m.free || ok(yearOf(m)));
   vod.series = vod.series
     .map((s) => {
       const sy = s.tmdb && s.tmdb.year;

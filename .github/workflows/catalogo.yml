@@ -20,7 +20,7 @@ concurrency:
 jobs:
   atualizar-e-publicar:
     runs-on: ubuntu-latest
-    timeout-minutes: 60
+    timeout-minutes: 150
     environment:
       name: github-pages
       url: ${{ steps.deploy.outputs.page_url }}

@@ -3,14 +3,23 @@
 export default {
   // ---------- TV ao vivo (iptv-org) ----------
   live: {
-    // Países cujos canais entram no catálogo (código de 2 letras).
-    countries: ['BR'],
-    // Canais de outros países que transmitem em português também entram.
+    // 'all' = a lista mundial inteira do iptv-org (a mesma do index.m3u).
+    // Para limitar, use uma lista de países: ['BR', 'PT'].
+    countries: 'all',
+    // Países que aparecem primeiro, são testados todo dia e recebem guia de programação.
+    priorityCountries: ['BR', 'PT'],
+    // Com uma lista de países, canais de fora que transmitem em português também entram.
     languages: ['por'],
-    // Quanto tempo esperar cada canal responder no teste (ms).
-    testTimeout: 9000,
-    // Quantos canais testar ao mesmo tempo.
-    concurrency: 12,
+    // Teste dos links: tempo de espera de cada um (ms), quantos ao mesmo tempo e tempo total por execução.
+    testTimeout: 7000,
+    concurrency: 40,
+    testBudgetMinutes: 18,
+    // Links de fora dos países prioritários são testados de novo a cada N dias.
+    retestDays: 3,
+    // Outras listas M3U somadas ao iptv-org. A Free-TV só aceita canais gratuitos (abertos ou grátis oficiais).
+    extraPlaylists: [
+      { name: 'Free-TV', url: 'https://raw.githubusercontent.com/Free-TV/IPTV/master/playlist.m3u8' },
+    ],
     // Categorias que aparecem no perfil infantil.
     kidsCategories: ['kids', 'animation', 'family', 'education'],
     // Marcas de TV por assinatura: ficam de fora (a lista do iptv-org traz retransmissões sem licença delas).
@@ -49,7 +58,21 @@ export default {
     { id: 'comedy_films', label: 'Comédias', type: 'movie', max: 50, query: 'collection:(feature_films OR comedy_films) AND subject:(comedy)' },
     { id: 'classic_cartoons', label: 'Desenhos clássicos', type: 'movie', max: 80, kids: true },
     { id: 'classic_tv', label: 'Séries clássicas', type: 'series', max: 300 },
+    // filmes vindos do Wikidata (a base do WikiFlix); não é uma coleção do Archive
+    { id: 'wikidata', label: 'WikiFlix: clássicos livres', type: 'movie', virtual: true },
   ],
+
+  // ---------- Wikidata / WikiFlix ----------
+  // Filmes com vídeo no Wikimedia Commons ou no Archive, marcados como domínio público ou licença livre.
+  wikidata: {
+    enabled: true,
+    // Lotes de 50 fichas (título em português, gêneros) atualizados por execução.
+    labelBatchesPerRun: 120,
+    // Filmes do Commons cuja legenda em português é procurada por execução.
+    subtitleLookupsPerRun: 300,
+  },
+  // Itens do Archive com dados baixados por execução (o resto vem nos dias seguintes).
+  archiveFetchPerRun: 1500,
 
   // Busca extra por títulos marcados como português. Desligada: no Archive ela traz quase só
   // envios de usuários com filmes e séries protegidos (dublagens recentes, novelas, séries dos anos 80).

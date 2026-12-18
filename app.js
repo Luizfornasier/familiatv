@@ -177,6 +177,18 @@
     return true;
   }
   function channels() { return C.live.channels.filter(liveOk); }
+  // 'pt' = Brasil + canais de qualquer país que transmitem em português (ex.: Pluto TV Brasil)
+  function homeCountry() { return 'pt'; }
+  function inCountry(ch, code) {
+    if (code === 'todos') return true;
+    if (code === 'pt') return ch.country === 'BR' || !!ch.pt;
+    return (ch.country || '??') === code;
+  }
+  function countryName(code) {
+    if (code === 'pt') return '🇧🇷 Brasil e em português';
+    var c = C.live.countries.filter(function (x) { return x.code === code; })[0];
+    return c ? (c.flag ? c.flag + ' ' : '') + c.name : code;
+  }
   function movies() { return C.movies.filter(titleOk); }
   function seriesList() { return C.series.filter(titleOk); }
 
@@ -297,7 +309,7 @@
     var nn = nowNext(ch.id);
     var now = nn && nn.now ? 'Agora: ' + nn.now.t : (ch.online ? 'Online' : 'Não confirmado hoje');
     return '<div class="card channel f" tabindex="0" data-key="live:' + esc(ch.id) + '" data-live="' + esc(ch.id) + '" data-ctx="' + esc(ctx || '') + '">' +
-      '<div class="frame">' + frameImg(ch.logo, ch.name) + qualityTag(ch) +
+      '<div class="frame">' + frameImg(ch.logo, ch.name) + qualityTag(ch) + (ch.official ? '<span class="corner off">Grátis oficial</span>' : '') +
       '<span class="status ' + (ch.online ? 'on' : 'off') + '" title="' + (ch.online ? 'Online' : 'Não confirmado') + '"></span></div>' +
       '<div class="label">' + esc(ch.name) + '</div><div class="sublabel">' + esc(now) + '</div></div>';
   }
@@ -333,6 +345,23 @@
     return '<div class="avatar ' + (cls || '') + '" style="background:' + esc(p.color || COLORS[0]) + '">' + esc((p.name || '?').trim().charAt(0).toUpperCase()) + '</div>';
   }
 
+  // streamings gratuitos e legais que não dão para embutir: viram atalhos
+  var SITES = [
+    { id: 'telabrasil', name: 'Tela Brasil', url: 'https://www.gov.br/pt-br/servicos/assistir-a-obras-audiovisuais-brasileiras-na-plataforma-tela-brasil', desc: 'Streaming público do Ministério da Cultura: centenas de filmes e séries brasileiros. Entra com a conta gov.br.' },
+    { id: 'wikiflix', name: 'WikiFlix', url: 'https://wikiflix.toolforge.org/', desc: 'Mais de 4 mil filmes em domínio público, organizados pela comunidade da Wikipédia.' },
+    { id: 'spcine', name: 'Spcine Play', url: 'https://www.spcineplay.com.br/', desc: 'Streaming público da Prefeitura de São Paulo, com cinema brasileiro. Tem app para TV.' },
+    { id: 'icplay', name: 'Itaú Cultural Play', url: 'https://www.itauculturalplay.com.br', desc: 'Cinema e séries brasileiros grátis. Tem app para Android TV.' },
+    { id: 'sesc', name: 'Sesc Digital', url: 'https://sesc.digital/', desc: 'Filmes, shows e documentários do Sesc, grátis.' },
+    { id: 'libreflix', name: 'Libreflix', url: 'https://libreflix.org', desc: 'Filmes e séries independentes com licença livre para exibição.' },
+    { id: 'pluto', name: 'Pluto TV', url: 'https://pluto.tv/pt/', desc: 'Canais e filmes grátis com anúncios, inclusive de marcas da TV paga (MTV, Nickelodeon, Comedy Central).' },
+    { id: 'plex', name: 'Plex', url: 'https://watch.plex.tv/', desc: 'Filmes e canais ao vivo grátis com anúncios.' }
+  ];
+  function siteCard(x) {
+    return '<div class="card site f" tabindex="0" data-key="site:' + esc(x.id) + '" data-site="' + esc(x.id) + '">' +
+      '<div class="frame"><div class="site-name">' + esc(x.name) + '</div></div>' +
+      '<div class="label">' + esc(x.name) + '</div><div class="sublabel">' + esc(x.desc) + '</div></div>';
+  }
+
   // contexto de canais para trocar com ↑/↓ no player
   var liveContexts = {};
   function setLiveContext(name, list) { liveContexts[name] = list.map(function (c) { return c.id; }); }
@@ -349,18 +378,19 @@
     historico: '<circle cx="12" cy="12" r="8"/><path d="M12 8v4l3 2"/>',
     buscar: '<circle cx="11" cy="11" r="6"/><path d="M20 20l-4.5-4.5"/>',
     config: '<circle cx="12" cy="12" r="3"/><path d="M12 3v3M12 18v3M3 12h3M18 12h3M5.6 5.6l2.1 2.1M16.3 16.3l2.1 2.1M5.6 18.4l2.1-2.1M16.3 7.7l2.1-2.1"/>',
-    perfis: '<circle cx="12" cy="8" r="4"/><path d="M4 21a8 8 0 0 1 16 0"/>'
+    perfis: '<circle cx="12" cy="8" r="4"/><path d="M4 21a8 8 0 0 1 16 0"/>',
+    sites: '<circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3a14 14 0 0 1 0 18M12 3a14 14 0 0 0 0 18"/>'
   };
   var MENU = [
     ['inicio', 'Início'], ['aovivo', 'Canais ao vivo'], ['filmes', 'Filmes'], ['series', 'Séries'],
-    ['favoritos', 'Favoritos'], ['historico', 'Histórico'], ['buscar', 'Busca'], ['config', 'Configurações'], ['perfis', 'Trocar perfil']
+    ['sites', 'Streamings grátis'], ['favoritos', 'Favoritos'], ['historico', 'Histórico'], ['buscar', 'Busca'], ['config', 'Configurações'], ['perfis', 'Trocar perfil']
   ];
   function icon(name) {
     return '<svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">' + ICON[name] + '</svg>';
   }
   function renderMenu() {
     if (!me) return;
-    $('#tabs').innerHTML = MENU.filter(function (m) { return !(me.kids && m[0] === 'config'); }).map(function (m) {
+    $('#tabs').innerHTML = MENU.filter(function (m) { return !(me.kids && (m[0] === 'config' || m[0] === 'sites')); }).map(function (m) {
       return '<a class="mi f" tabindex="0" data-key="m:' + m[0] + '" data-go="#/' + m[0] + '">' + icon(m[0]) + '<span>' + m[1] + '</span></a>';
     }).join('');
     $('#menu-avatar').outerHTML = '<div class="avatar sm" id="menu-avatar" style="background:' + esc(me.color) + '">' + esc(me.name.charAt(0).toUpperCase()) + '</div>';
@@ -551,10 +581,16 @@
       var html = '';
       var cont = continueIds();
       if (cont.length) html += row('Continuar assistindo', cont.map(continueCard).join(''));
-      var chans = channels();
+      var home = homeCountry();
+      var chans = channels().filter(function (c) { return inCountry(c, home); });
       setLiveContext('home', chans);
       if (chans.length) html += row('Ao vivo agora', chans.slice(0, 24).map(function (c) { return channelCard(c, 'home'); }).join('') +
-        (chans.length > 24 ? moreCard('#/aovivo', chans.length) : ''));
+        (chans.length > 24 ? moreCard('#/aovivo', chans.length) : ''), countryName(home));
+      var off = channels().filter(function (c) { return c.official; })
+        .sort(function (a, b) { return inCountry(b, home) - inCountry(a, home); });
+      setLiveContext('oficiais', off);
+      if (off.length) html += row('Canais grátis oficiais', off.slice(0, 24).map(function (c) { return channelCard(c, 'oficiais'); }).join('') +
+        (off.length > 24 ? moreCard('#/aovivo/oficiais', off.length) : ''), 'Pluto TV, Samsung TV Plus, Plex e outros, com anúncios');
       var rec = recommended();
       if (rec) html += row('Recomendados para você', rec.list.slice(0, 20).map(movieCard).join(''), 'porque você gosta de ' + rec.genre.toLowerCase());
       var favs = D.favs.map(favCardHtml).filter(Boolean);
@@ -578,6 +614,7 @@
             (list.length > 24 ? moreCard('#/filmes/' + encodeURIComponent('c:' + c.id), list.length) : ''));
         }
       });
+      if (!me.kids) html += row('Streamings grátis', SITES.map(siteCard).join(''), 'abrem o site de cada serviço');
       $('#home-rows', v.el).innerHTML = html || emptyState('Nada por aqui ainda', me.kids
         ? 'Ainda não há canais ou desenhos liberados para o perfil infantil.' : 'O catálogo está vazio. Veja o guia de instalação para rodar o robô.');
     }
@@ -616,11 +653,17 @@
       if (kind === 'series') meta.push(plural(x.episodes.length, 'episódio', 'episódios'));
       if (genresOf(x).length) meta.push(esc(genresOf(x).slice(0, 2).join(', ')));
       meta.push(kind === 'movie' ? subBadge(x) : (seriesHasPt(x) ? '<span class="badge sub">Legenda PT</span>' : ''));
+    } else if (kind === 'site') {
+      var site = SITES.filter(function (x) { return x.id === id; })[0];
+      if (!site) return;
+      h = site.name; desc = site.desc; meta.push('Abre o site do serviço');
     } else if (kind === 'live' && idx.live[id]) {
       var c = idx.live[id];
       h = c.name; img = c.logo; isLogo = true;
       meta.push('<span class="badge live"><span class="dot"></span>Ao vivo</span>');
+      if (c.country) meta.push(esc(countryName(c.country)) + (c.pt && c.country !== 'BR' ? ', em português' : ''));
       if (c.quality) meta.push(c.quality);
+      if (c.official) meta.push('<span class="badge sub">Grátis oficial</span>');
       meta.push(c.online ? '<span class="ok">Online</span>' : 'Não confirmado hoje');
       var nn = nowNext(c.id);
       if (nn && nn.now) desc = 'Agora: ' + nn.now.t + ' (até ' + fmtHour(nn.now.e) + ')' + (nn.next ? '. Depois: ' + nn.next.t + ', às ' + fmtHour(nn.next.s) : '');
@@ -640,19 +683,22 @@
   }
 
   // ---------- Canais ao vivo ----------
-  function viewLive(v) {
-    var sel = { cat: 'todos', country: 'todos', q: 'todas' };
+  function viewLive(v, arg) {
+    var sel = { cat: 'todos', country: arg === 'oficiais' ? 'todos' : homeCountry(), q: 'todas', off: arg === 'oficiais' };
+    var MAX = 400;
     v.el.innerHTML = '<div class="page-head"><h1 class="page-title">Canais ao vivo</h1><div id="lv-chips"></div><div class="count" id="lv-count"></div></div>' +
       '<div class="scroller v"><div class="grid" data-memory id="lv-grid"></div></div>';
-    function base() { return channels(); }
+    function base() {
+      return channels().filter(function (ch) { return inCountry(ch, sel.country) && (!sel.off || ch.official); });
+    }
     function chips() {
       var list = base();
       var cats = C.live.categories.filter(function (c) { return list.some(function (ch) { return ch.categories.indexOf(c.id) !== -1; }); });
-      var html = '<div class="chips" data-memory>' + chip('cat', 'todos', 'Todas as categorias') + cats.map(function (c) { return chip('cat', c.id, c.name); }).join('') + '</div>';
-      var countries = C.live.countries.filter(function (c) { return list.some(function (ch) { return ch.country === c.code; }); });
-      html += '<div class="chips" data-memory>';
-      if (countries.length > 1) html += chip('country', 'todos', 'Todos os países') + countries.map(function (c) { return chip('country', c.code, (c.flag ? c.flag + ' ' : '') + c.name); }).join('');
-      html += chip('q', 'todas', 'Qualquer qualidade') + chip('q', 'hd', 'HD') + chip('q', 'sd', 'SD') + '</div>';
+      var html = '<div class="chips" data-memory>' +
+        '<button class="chip on f" data-key="lv:country" data-act="country">País: ' + esc(sel.country === 'todos' ? 'todos' : countryName(sel.country)) + ' ▾</button>' +
+        '<button class="chip toggle f' + (sel.off ? ' on' : '') + '" data-key="lv:off" data-act="off">Só grátis oficiais</button>' +
+        chip('q', 'todas', 'Qualquer qualidade') + chip('q', 'hd', 'HD') + chip('q', 'sd', 'SD') + '</div>';
+      html += '<div class="chips" data-memory>' + chip('cat', 'todos', 'Todas as categorias') + cats.map(function (c) { return chip('cat', c.id, c.name); }).join('') + '</div>';
       $('#lv-chips', v.el).innerHTML = html;
     }
     function chip(group, val, label) {
@@ -662,22 +708,53 @@
       var list = base().filter(function (ch) {
         var q = parseInt(ch.quality, 10) || 0;
         return (sel.cat === 'todos' || ch.categories.indexOf(sel.cat) !== -1) &&
-          (sel.country === 'todos' || ch.country === sel.country) &&
           (sel.q === 'todas' || (sel.q === 'hd' ? q >= 720 : q > 0 && q < 720));
       });
       setLiveContext('aovivo', list);
-      $('#lv-count', v.el).textContent = plural(list.length, 'canal', 'canais') + ', ' + list.filter(function (c) { return c.online; }).length + ' confirmados online hoje';
-      $('#lv-grid', v.el).innerHTML = list.length ? list.map(function (c) { return channelCard(c, 'aovivo'); }).join('') :
-        emptyState('Nenhum canal com esses filtros', 'Escolha outra categoria, país ou qualidade.');
+      var shown = list.slice(0, MAX);
+      $('#lv-count', v.el).textContent = plural(list.length, 'canal', 'canais') + ', ' + list.filter(function (c) { return c.online; }).length + ' confirmados online' +
+        (list.length > MAX ? '. Mostrando os ' + MAX + ' primeiros: escolha um país ou use a Busca.' : '');
+      $('#lv-grid', v.el).innerHTML = shown.length ? shown.map(function (c) { return channelCard(c, 'aovivo'); }).join('') :
+        emptyState('Nenhum canal com esses filtros', 'Escolha outro país, categoria ou qualidade.');
+    }
+    function pickCountry() {
+      var counts = {};
+      channels().forEach(function (c) { var k = c.country || '??'; counts[k] = (counts[k] || 0) + 1; });
+      var list = C.live.countries.filter(function (c) { return counts[c.code]; });
+      var ptCount = channels().filter(function (c) { return inCountry(c, 'pt'); }).length;
+      var html = '<h2>Escolha o país</h2><div class="country-list">' +
+        '<button class="chip f' + (sel.country === 'pt' ? ' on' : '') + '" data-key="cp:pt" data-cp="pt">🇧🇷 Brasil e em português (' + ptCount + ')</button>' +
+        '<button class="chip f' + (sel.country === 'todos' ? ' on' : '') + '" data-key="cp:todos" data-cp="todos">Todos os países (' + channels().length + ')</button>' +
+        list.map(function (c) { return '<button class="chip f' + (sel.country === c.code ? ' on' : '') + '" data-key="cp:' + esc(c.code) + '" data-cp="' + esc(c.code) + '">' + esc((c.flag ? c.flag + ' ' : '') + c.name) + ' (' + counts[c.code] + ')</button>'; }).join('') +
+        '</div><div class="btn-row"><button class="btn f" data-key="cp:close" data-cp="">Fechar</button></div>';
+      openModal(html, function (k) { if (k === 'back') { closeModal(); return true; } return false; }, function (e) {
+        var b = e.target.closest('[data-cp]');
+        if (!b) return;
+        var code = b.getAttribute('data-cp');
+        closeModal();
+        if (code) { sel.country = code; sel.cat = 'todos'; chips(); grid(); refocus(v, 'lv:country'); }
+      });
+      var cur = $('[data-key="cp:' + cssEsc(sel.country) + '"]', $('#modal'));
+      if (cur) focusEl(cur, true);
     }
     chips(); grid();
     v.refresh = grid;
     v.el.addEventListener('click', function (e) {
+      var a = e.target.closest('[data-act]');
+      if (a && a.getAttribute('data-act') === 'country') { pickCountry(); return; }
+      if (a && a.getAttribute('data-act') === 'off') { sel.off = !sel.off; sel.cat = 'todos'; chips(); grid(); refocus(v, 'lv:off'); return; }
       var b = e.target.closest('[data-sel]');
       if (!b) return;
       sel[b.getAttribute('data-sel')] = b.getAttribute('data-val');
       chips(); grid(); refocus(v, b.getAttribute('data-key'));
     });
+  }
+
+  // ---------- Streamings grátis ----------
+  function viewSites(v) {
+    v.el.innerHTML = '<div class="page-head"><h1 class="page-title">Streamings grátis</h1>' +
+      '<p class="count">Serviços gratuitos e legais que têm o próprio player. O FamiliaTV abre o site; para voltar, use o Voltar do controle. Vários também têm app para TV box.</p></div>' +
+      '<div class="scroller v"><div class="grid sites" data-memory>' + SITES.map(siteCard).join('') + '</div></div>';
   }
 
   // ---------- Filmes ----------
@@ -1092,7 +1169,7 @@
     return null;
   }
 
-  var ROOTS = ['#/inicio', '#/aovivo', '#/filmes', '#/series', '#/favoritos', '#/historico', '#/buscar', '#/config'];
+  var ROOTS = ['#/inicio', '#/aovivo', '#/filmes', '#/series', '#/sites', '#/favoritos', '#/historico', '#/buscar', '#/config'];
   function goBack() {
     var h = location.hash || '#/inicio';
     if (h === '#/inicio' || h === '#/perfis') return;
@@ -1123,6 +1200,12 @@
       var ctx = t.getAttribute('data-ctx');
       P.liveList = liveContexts[ctx] || channels().map(function (c) { return c.id; });
       location.hash = '#/play/live/' + encodeURIComponent(t.getAttribute('data-live'));
+      return;
+    }
+    var st = e.target.closest('[data-site]');
+    if (st) {
+      var site = SITES.filter(function (x) { return x.id === st.getAttribute('data-site'); })[0];
+      if (site) { toast('Abrindo ' + site.name + '…'); setTimeout(function () { location.href = site.url; }, 300); }
       return;
     }
     var g = e.target.closest('[data-go]');
@@ -1555,7 +1638,8 @@
         else guarded(function (v) { viewProfileForm(v, arg); });
         break;
       case 'config': if (me.kids) { location.replace('#/inicio'); return; } guarded(viewConfig); break;
-      case 'aovivo': show(viewLive); break;
+      case 'aovivo': show(function (v) { viewLive(v, arg); }); break;
+      case 'sites': if (me.kids) { location.replace('#/inicio'); return; } show(viewSites); break;
       case 'filmes': show(function (v) { viewMovies(v, arg); }); break;
       case 'series': show(viewSeries); break;
       case 'favoritos': show(viewFavs); break;

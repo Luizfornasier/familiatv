@@ -4,7 +4,8 @@ A central de TV da casa: **canais abertos ao vivo** com guia de programação, *
 
 - Sem login e sem e-mail: cada pessoa escolhe o próprio nome.
 - Sem servidor e sem custo: um robô roda de graça no GitHub uma vez por dia e o app fica hospedado no GitHub Pages.
-- Só conteúdo aberto: canais públicos (lista iptv-org e lives oficiais das emissoras no YouTube) e acervo em domínio público do Internet Archive.
+- Só conteúdo aberto: a lista mundial do iptv-org (a mesma do `index.m3u`, sem os canais de TV por assinatura), a lista Free-TV, lives oficiais das emissoras no YouTube, filmes em domínio público do Internet Archive e do Wikidata/WikiFlix, e atalhos para streamings gratuitos (Tela Brasil, Spcine Play, Itaú Cultural Play, Sesc Digital, Libreflix, Pluto TV, Plex).
+- **TV paga pelo caminho legal:** canais gratuitos oficiais (Pluto TV, Samsung TV Plus, Plex e outros, com anúncios) levam o selo *Grátis oficial* e têm fileira própria.
 
 A arquitetura completa está no documento *FamiliaTV — arquitetura e guia técnico*.
 
@@ -86,4 +87,4 @@ npx serve .
 Setas = controle, Enter = OK, Esc = Voltar.
 
 ## Créditos
-Canais: [iptv-org](https://github.com/iptv-org/iptv) · Guia: [iptv-org/epg](https://github.com/iptv-org/epg) · Filmes e séries: [Internet Archive](https://archive.org) · Legendas: [OpenSubtitles](https://www.opensubtitles.com) · Metadados: [TMDB](https://www.themoviedb.org) (este produto usa a API do TMDB, mas não é endossado nem certificado pelo TMDB) · Player HLS: [hls.js](https://github.com/video-dev/hls.js) (Apache 2.0) · Fontes: Big Shoulders Display e Atkinson Hyperlegible (OFL).
+Canais: [iptv-org](https://github.com/iptv-org/iptv) e [Free-TV](https://github.com/Free-TV/IPTV) · Filmes livres: [Wikidata](https://www.wikidata.org) / [WikiFlix](https://wikiflix.toolforge.org) e [Wikimedia Commons](https://commons.wikimedia.org) · Guia: [iptv-org/epg](https://github.com/iptv-org/epg) · Filmes e séries: [Internet Archive](https://archive.org) · Legendas: [OpenSubtitles](https://www.opensubtitles.com) · Metadados: [TMDB](https://www.themoviedb.org) (este produto usa a API do TMDB, mas não é endossado nem certificado pelo TMDB) · Player HLS: [hls.js](https://github.com/video-dev/hls.js) (Apache 2.0) · Fontes: Big Shoulders Display e Atkinson Hyperlegible (OFL).
