@@ -13,6 +13,18 @@ export default {
     concurrency: 12,
     // Categorias que aparecem no perfil infantil.
     kidsCategories: ['kids', 'animation', 'family', 'education'],
+    // Marcas de TV por assinatura: ficam de fora (a lista do iptv-org traz retransmissões sem licença delas).
+    // Canais com "Pluto TV" no nome são gratuitos e oficiais, e nunca são cortados por esta lista.
+    // Para tirar mais algum canal, acrescente a marca aqui. Com "=" na frente, só o nome exato é cortado.
+    excludeNames: [
+      'HBO', 'Cinemax', 'Telecine', 'SporTV', 'Premiere', 'Combate', 'ESPN', 'Fox', 'FX ', 'TNT', 'Warner', 'AXN',
+      'Sony Channel', 'Sony Movies', '=Space', 'TBS', 'TCM', 'Studio Universal', 'Universal TV', 'USA Network',
+      'Discovery', 'Animal Planet', 'Investigation Discovery', 'TLC', 'HGTV', 'Food Network', 'History', 'A&E',
+      'AMC', 'Lifetime', 'E! ', 'Film & Arts', 'Eurochannel', 'Cinecanal', 'Disney', 'Cartoon Network', 'Cartoonito',
+      'Tooncast', 'Nickelodeon', 'Nick Jr', 'DreamWorks Channel', 'Comedy Central Brasil', 'Comedy Central Latin America',
+      'GloboNews', 'Globoplay Novelas', 'Band Sports', 'BandNews', 'Arte 1', 'Eurosport', 'Paramount Network',
+      'Megapix', 'Canal Brasil', 'Multishow', '=GNT', '=Viva', '=Canal Viva', 'Gloob', '=Off', '=Canal Off', '=Bis', 'Curta!', 'Smithsonian Channel Latin',
+    ],
   },
 
   // ---------- Lives oficiais no YouTube ----------
@@ -30,10 +42,11 @@ export default {
   // kids: true = aparece no perfil infantil.
   collections: [
     { id: 'feature_films', label: 'Filmes clássicos', type: 'movie', max: 150 },
-    { id: 'film_noir', label: 'Filme noir', type: 'movie', max: 60 },
+    // query: busca própria em vez da coleção inteira (para recortes como gênero)
+    { id: 'film_noir', label: 'Filme noir', type: 'movie', max: 60, query: 'collection:(feature_films OR film_noir) AND subject:(noir)' },
     { id: 'SciFi_Horror', label: 'Ficção científica e terror', type: 'movie', max: 80 },
     { id: 'silent_films', label: 'Cinema mudo', type: 'movie', max: 50 },
-    { id: 'comedy_films', label: 'Comédias', type: 'movie', max: 50 },
+    { id: 'comedy_films', label: 'Comédias', type: 'movie', max: 50, query: 'collection:(feature_films OR comedy_films) AND subject:(comedy)' },
     { id: 'classic_cartoons', label: 'Desenhos clássicos', type: 'movie', max: 80, kids: true },
     { id: 'classic_tv', label: 'Séries clássicas', type: 'series', max: 300 },
   ],

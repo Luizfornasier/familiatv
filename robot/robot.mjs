@@ -102,7 +102,7 @@ async function buildLive() {
   );
   const chosen = new Map();
   for (const c of channels) {
-    if (c.is_nsfw || c.closed || blocked.has(c.id)) continue;
+    if (c.is_nsfw || c.closed || blocked.has(c.id) || isPayTv(c.name)) continue;
     if (countries.includes(c.country) || byLanguage.has(c.id)) chosen.set(c.id, c);
   }
   if (blocked.size) log(`TV ao vivo: ${blocked.size} canais na lista de bloqueio do iptv-org ficam de fora.`);
@@ -215,6 +215,18 @@ async function buildLive() {
   const web = list.filter((c) => c.streams.some((s) => s.web)).length;
   log(`TV ao vivo: ${list.length} canais mantidos (${web} tocam no navegador).`);
   return { categories: cats, countries: countriesOut, channels: list };
+}
+
+/** Marca de TV paga (config.live.excludeNames). Canais do Pluto TV, gratuitos e oficiais, nunca entram aqui. */
+function isPayTv(name = '') {
+  if (/pluto/i.test(name)) return false;
+  const n = ` ${name} `.toLowerCase();
+  return (config.live.excludeNames || []).some((x) => {
+    if (x.charAt(0) === '=') return name.trim().toLowerCase() === x.slice(1).trim().toLowerCase();
+    const k = x.toLowerCase().trim();
+    const esc = k.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    return new RegExp(`(^|[^a-z0-9])${esc}([^a-z0-9]|$)`).test(n);
+  });
 }
 
 const COUNTRY_PT = { BR: 'Brasil', PT: 'Portugal', AO: 'Angola', MZ: 'Moçambique', CV: 'Cabo Verde', US: 'Estados Unidos', GB: 'Reino Unido', ES: 'Espanha', FR: 'França', IT: 'Itália', DE: 'Alemanha', AR: 'Argentina', MX: 'México' };
@@ -360,7 +372,7 @@ async function buildArchive(state) {
 
   for (const c of config.collections) {
     try {
-      const docs = await searchArchive(`collection:(${c.id}) AND mediatype:(movies)`, c.max);
+      const docs = await searchArchive(`${c.query || `collection:(${c.id})`} AND mediatype:(movies)`, c.max);
       log(`Archive: ${c.label} → ${docs.length} itens`);
       docs.forEach((d) => add(d, c.id));
     } catch (err) {
