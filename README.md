@@ -1,0 +1,89 @@
+# FamiliaTV
+
+A central de TV da casa: **canais abertos ao vivo** com guia de programação, **filmes e séries em domínio público** com capa, sinopse em português e legendas, **perfis** para cada pessoa e **perfil infantil** protegido por PIN. Tudo pelo controle remoto da TV box, e também no PC e no celular.
+
+- Sem login e sem e-mail: cada pessoa escolhe o próprio nome.
+- Sem servidor e sem custo: um robô roda de graça no GitHub uma vez por dia e o app fica hospedado no GitHub Pages.
+- Só conteúdo aberto: canais públicos (lista iptv-org e lives oficiais das emissoras no YouTube) e acervo em domínio público do Internet Archive.
+
+A arquitetura completa está no documento *FamiliaTV — arquitetura e guia técnico*.
+
+---
+
+## Instalação (uns 20 minutos, tudo grátis)
+
+### 1. Repositório no GitHub
+1. Crie uma conta em <https://github.com> (se ainda não tiver).
+2. **New repository** → nome `familiatv` → **Public** → **Create repository**.
+3. Clique em **uploading an existing file**, arraste **todo o conteúdo** desta pasta e clique em **Commit changes**.
+4. Confira se apareceu `.github/workflows/catalogo.yml`. Pastas que começam com ponto às vezes ficam de fora. Se faltar: **Add file → Create new file**, digite `.github/workflows/catalogo.yml`, cole o conteúdo e salve.
+
+### 2. Ligar o site
+**Settings → Pages → Source: GitHub Actions.**
+
+### 3. Chaves grátis (opcionais, mas recomendadas)
+Em **Settings → Secrets and variables → Actions → New repository secret**:
+
+| Segredo | Para quê | Onde conseguir |
+|---|---|---|
+| `TMDB_API_KEY` | Título em português, sinopse, gênero, elenco e capas | Conta grátis em <https://www.themoviedb.org> → Configurações → API → copie a **Chave da API** ou o **Token de leitura** |
+| `OPENSUBTITLES_API_KEY` | Legendas em português | Conta grátis em <https://www.opensubtitles.com> → <https://www.opensubtitles.com/consumers> → New consumer |
+| `OPENSUBTITLES_USERNAME` | (mesmo serviço) | seu usuário do OpenSubtitles |
+| `OPENSUBTITLES_PASSWORD` | (mesmo serviço) | sua senha do OpenSubtitles |
+
+Sem essas chaves o app funciona do mesmo jeito, só que com títulos em inglês e menos legendas.
+
+### 4. Gerar o catálogo
+**Actions → Atualizar catálogo → Run workflow.** A primeira vez leva de 15 a 30 minutos (inclui o guia de programação). Se a primeira execução, disparada pelo upload, ficar vermelha antes de você ligar o Pages, é normal: rode de novo.
+
+Seu app: **`https://SEU-USUARIO.github.io/familiatv/`**
+
+### 5. Na TV box
+Abra o navegador (o **TV Bro**, da Play Store, funciona bem com controle), digite o endereço e salve nos favoritos.
+
+---
+
+## Primeiro uso
+1. **Quem é você?** Crie o primeiro perfil, só com o nome.
+2. Em **Configurações → Criar PIN**, escolha 4 números. Ele protege as Configurações, a saída do perfil infantil e os perfis marcados com "Pedir PIN para entrar".
+3. Crie um perfil para cada pessoa. Para criança, marque **Perfil infantil**: ela verá só canais infantis, desenhos e títulos de animação ou família.
+4. Em cada perfil dá para **esconder** categorias de canal, coleções e gêneros.
+
+## Controles
+
+| Botão | Nos menus | No filme ou episódio | No ao vivo |
+|---|---|---|---|
+| Setas | andar; ← abre o menu lateral | ← → voltar/avançar 10 s (segure para acelerar) | ↑ ↓ trocar de canal |
+| OK | abrir ou tocar | pausar e continuar | mostrar Agora / Depois |
+| ↑ (filme) ou → (ao vivo) | — | legenda, sincronia, letra, qualidade | qualidade, favoritar |
+| Voltar | tela anterior | sair | sair |
+| CH+ / CH− | — | — | trocar de canal |
+| 0 a 9 | digitar o PIN | — | — |
+
+---
+
+## Ajustes no `robot/config.mjs`
+
+- **Canais:** países, idiomas e categorias do perfil infantil.
+- **Lives do YouTube:** emissoras que transmitem ao vivo no próprio canal. Para cada uma, pegue o **ID do canal** (começa com `UC`; no YouTube: página do canal → Sobre → Compartilhar canal → Copiar ID do canal) e adicione uma linha como no exemplo do arquivo. Se o `id` for igual ao de um canal do iptv-org (ex.: `TVCultura.br`), a live vira um link extra desse canal.
+- **Filmes e séries:** quais coleções do Archive entram, quantos itens e quais são infantis (`kids: true`).
+- **TMDB e legendas:** quantas consultas por dia.
+
+Edite pelo próprio GitHub (ícone de lápis) e rode o robô de novo.
+
+## Limitações conhecidas
+- **Canais que só abrem no app:** links `http://` ou com cabeçalhos especiais não tocam em navegador. Ficam escondidos (dá para mostrar em Configurações). O próximo passo do roteiro é o APK com ExoPlayer.
+- **Teste nos EUA:** o robô roda fora do Brasil; canais geobloqueados ficam como "não confirmado hoje" e normalmente abrem aqui.
+- **Guia de programação:** depende dos sites que o iptv-org/epg sabe ler. Canal sem guia mostra só o status.
+- **PIN:** impede trocas pelo controle, mas não resiste a alguém que apague os dados do navegador.
+- **Idioma:** quase todo o acervo em domínio público é em inglês; a legenda em PT cresce um pouco a cada dia.
+
+## Rodar no PC (para testar)
+```
+node robot/robot.mjs
+npx serve .
+```
+Setas = controle, Enter = OK, Esc = Voltar.
+
+## Créditos
+Canais: [iptv-org](https://github.com/iptv-org/iptv) · Guia: [iptv-org/epg](https://github.com/iptv-org/epg) · Filmes e séries: [Internet Archive](https://archive.org) · Legendas: [OpenSubtitles](https://www.opensubtitles.com) · Metadados: [TMDB](https://www.themoviedb.org) (este produto usa a API do TMDB, mas não é endossado nem certificado pelo TMDB) · Player HLS: [hls.js](https://github.com/video-dev/hls.js) (Apache 2.0) · Fontes: Big Shoulders Display e Atkinson Hyperlegible (OFL).

@@ -1,0 +1,85 @@
+name: Atualizar catálogo
+
+on:
+  schedule:
+    - cron: '17 9 * * *'      # todo dia às 06:17 (horário de Brasília)
+  workflow_dispatch:           # botão "Run workflow" na aba Actions
+  push:
+    branches: [main]
+    paths-ignore: ['catalog/**', 'README.md']
+
+permissions:
+  contents: write
+  pages: write
+  id-token: write
+
+concurrency:
+  group: catalogo
+  cancel-in-progress: false
+
+jobs:
+  atualizar-e-publicar:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Rodar o robô
+        if: github.event_name != 'push' || hashFiles('catalog/catalog.json') == ''
+        run: node robot/robot.mjs
+        env:
+          OPENSUBTITLES_API_KEY: ${{ secrets.OPENSUBTITLES_API_KEY }}
+          OPENSUBTITLES_USERNAME: ${{ secrets.OPENSUBTITLES_USERNAME }}
+          OPENSUBTITLES_PASSWORD: ${{ secrets.OPENSUBTITLES_PASSWORD }}
+          LIBRETRANSLATE_URL: ${{ secrets.LIBRETRANSLATE_URL }}
+          LIBRETRANSLATE_API_KEY: ${{ secrets.LIBRETRANSLATE_API_KEY }}
+          LIBRETRANSLATE_TARGET: ${{ secrets.LIBRETRANSLATE_TARGET }}
+          TMDB_API_KEY: ${{ secrets.TMDB_API_KEY }}
+
+      - name: Coletar o guia de programação (iptv-org/epg)
+        if: github.event_name != 'push'
+        continue-on-error: true
+        timeout-minutes: 25
+        run: |
+          if [ ! -s epg-work/channels.xml ] || ! grep -q "<channel " epg-work/channels.xml; then
+            echo "Nenhum canal com guia conhecido."; exit 0
+          fi
+          git clone --depth 1 -b master https://github.com/iptv-org/epg.git epg-work/epg
+          cd epg-work/epg
+          npm install --no-audit --no-fund
+          timeout 20m npm run grab --- --channels=../channels.xml --output=../guide.xml --days=2 --maxConnections=5 --timeout=15000 || true
+
+      - name: Gravar o guia no catálogo
+        if: github.event_name != 'push'
+        run: ONLY=epg node robot/robot.mjs
+
+      - name: Guardar o catálogo no repositório
+        run: |
+          git config user.name "robo-tela-livre"
+          git config user.email "robo-tela-livre@users.noreply.github.com"
+          git add catalog
+          if git diff --cached --quiet; then
+            echo "Nada mudou no catálogo."
+          else
+            git commit -m "Catálogo atualizado em $(date -u +%Y-%m-%d)"
+            git push
+          fi
+
+      - name: Limpar arquivos de trabalho (não vão para o site)
+        run: rm -rf epg-work
+
+      - uses: actions/configure-pages@v5
+
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: .
+
+      - id: deploy
+        uses: actions/deploy-pages@v4
