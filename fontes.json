@@ -4,8 +4,9 @@
       "id": "free-tv",
       "name": "Free-TV",
       "url": "https://raw.githubusercontent.com/Free-TV/IPTV/master/playlist.m3u8",
-      "active": true,
-      "added": "2026-12-18"
+      "active": false,
+      "added": "2026-12-18",
+      "updated": "2026-12-18T16:05:54.016Z"
     },
     {
       "id": "teste",
