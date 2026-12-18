@@ -30,8 +30,8 @@
 
   // variáveis públicas (nada aqui é segredo: a AUD do Access e o domínio da equipe aparecem em todo login)
   "vars": {
-    "ACCESS_TEAM_DOMAIN": "",
-    "ACCESS_AUD": "",
+    "ACCESS_TEAM_DOMAIN": "https://plain-violet-c9cb.cloudflareaccess.com",
+    "ACCESS_AUD": "33e98621f9af27a379df428c069ce2b7ae3e3105b6d71a9a1a354ab8de934f81",
     "ENVIRONMENT": "production"
   },
 
