@@ -17,6 +17,7 @@ export default {
     // Links de fora dos países prioritários são testados de novo a cada N dias.
     retestDays: 3,
     // Outras listas M3U somadas ao iptv-org. A Free-TV só aceita canais gratuitos (abertos ou grátis oficiais).
+    // usado só se fontes.json (na raiz) não existir; as fontes agora são mantidas pela tela Fontes do app
     extraPlaylists: [
       { name: 'Free-TV', url: 'https://raw.githubusercontent.com/Free-TV/IPTV/master/playlist.m3u8' },
     ],

@@ -32,7 +32,8 @@ jobs:
           node-version: 22
 
       - name: Rodar o robô
-        if: github.event_name != 'push' || hashFiles('catalog/catalog.json') == ''
+        # roda todo dia, no botão, e quando o administrador muda as fontes no app (commit "Fontes: …")
+        if: github.event_name != 'push' || startsWith(github.event.head_commit.message, 'Fontes:') || hashFiles('catalog/catalog.json') == ''
         run: node robot/robot.mjs
         env:
           OPENSUBTITLES_API_KEY: ${{ secrets.OPENSUBTITLES_API_KEY }}
@@ -44,7 +45,7 @@ jobs:
           TMDB_API_KEY: ${{ secrets.TMDB_API_KEY }}
 
       - name: Coletar o guia de programação (iptv-org/epg)
-        if: github.event_name != 'push'
+        if: github.event_name != 'push' || startsWith(github.event.head_commit.message, 'Fontes:')
         continue-on-error: true
         timeout-minutes: 25
         run: |
@@ -57,7 +58,7 @@ jobs:
           timeout 20m npm run grab --- --channels=../channels.xml --output=../guide.xml --days=2 --maxConnections=5 --timeout=15000 || true
 
       - name: Gravar o guia no catálogo
-        if: github.event_name != 'push'
+        if: github.event_name != 'push' || startsWith(github.event.head_commit.message, 'Fontes:')
         run: ONLY=epg node robot/robot.mjs
 
       - name: Guardar o catálogo no repositório
