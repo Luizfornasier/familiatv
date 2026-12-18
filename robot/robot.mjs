@@ -374,6 +374,8 @@ async function buildLive(state, fontes, status) {
 /** Marca de TV paga (config.live.excludeNames). Canais do Pluto TV, gratuitos e oficiais, nunca entram aqui. */
 function isPayTv(name = '') {
   if (/pluto/i.test(name)) return false;
+  const low = String(name).toLowerCase();
+  if ((config.live.allowNames || []).some((x) => low.includes(String(x).toLowerCase()))) return false;
   const n = ` ${name} `.toLowerCase();
   return (config.live.excludeNames || []).some((x) => {
     if (x.charAt(0) === '=') return name.trim().toLowerCase() === x.slice(1).trim().toLowerCase();

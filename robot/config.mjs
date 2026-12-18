@@ -34,9 +34,13 @@ export default {
       'Tooncast', 'Nickelodeon', 'Nick Jr', 'DreamWorks Channel', 'Comedy Central Brasil', 'Comedy Central Latin America',
       'GloboNews', 'Globoplay Novelas', 'Band Sports', 'BandNews', 'Arte 1', 'Eurosport', 'Paramount Network',
       'Megapix', 'Canal Brasil', 'Multishow', '=GNT', '=Viva', '=Canal Viva', 'Gloob', '=Off', '=Canal Off', '=Bis', 'Curta!', 'Smithsonian Channel Latin',
+      // (as exceções ficam em allowNames, logo abaixo)
       // marcas pagas de conteúdo adulto (o adulto grátis vai para a categoria Adulto, só em perfis liberados)
       'Sexy Hot', 'Playboy', 'Venus', 'Brazzers', 'Penthouse', 'Hustler', 'Dorcel', 'Private TV', 'Redlight', 'Vivid', 'Babestation',
     ],
+    // canais grátis cujo nome parece marca paga: nunca são cortados pelo filtro de TV paga
+    // (descobertos pelo registro "Ver cortados" da tela Fontes; acrescente aqui quando achar outro)
+    allowNames: ['Fox Weather', 'LiveNOW from FOX', 'FOX Live Now', 'TBSテレビ'],
   },
 
   // ---------- Lives oficiais no YouTube ----------
