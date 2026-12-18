@@ -821,7 +821,7 @@ async function buildWikidata(state) {
       title: w.label || w.en || f.qid,
       original: w.en || null,
       desc: w.desc || '',
-      genres: (w.genres || []).map((g) => state.wdLabels[g]).filter(Boolean),
+      genres: [...new Set((w.genres || []).map((g) => genreName(state.wdLabels[g])).filter(Boolean))],
       year: f.year,
       poster: f.image ? `${f.image}?width=640` : null,
       video,
