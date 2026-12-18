@@ -1,2 +1,10 @@
-epg-work/
 node_modules/
+.superpowers/
+.wrangler/
+.dev.vars
+epg-work/
+test/e2e/shots/
+test/e2e/streams/
+test/e2e/extra.m3u
+dist/
+__pycache__/
