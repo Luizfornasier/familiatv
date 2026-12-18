@@ -134,3 +134,20 @@ test('trocar o link do canal zera a saúde para testar de novo', async () => {
   const [r] = await w.q('SELECT health, health_at, health_404 FROM channels WHERE id = ?', a.id);
   assert.deepEqual(r, { health: null, health_at: null, health_404: 0 });
 });
+
+test('lista atualizada com link novo zera a saúde do canal (o aviso de expirado some)', async () => {
+  const velho = url('e') + '?token=velho';
+  const [a] = await seed([{ name: 'Assinado', url: velho }]);
+  streams[velho] = [403, {}];
+  await w.api('POST', '/channels/test', { ids: [a.id] });
+  assert.equal((await w.q('SELECT health FROM channels WHERE id = ?', a.id))[0].health, 'expired');
+  lists = m3u([{ name: 'Assinado', url: url('e') + '?token=novo' }]);
+  const src = (await w.q('SELECT id FROM sources'))[0].id;
+  await w.api('POST', `/sources/${src}/refresh`);
+  await w.drain();
+  const [r] = await w.q('SELECT id, url, health, health_at FROM channels WHERE name = ?', 'Assinado');
+  assert.equal(r.id, a.id, 'o mesmo canal (aprovação mantida)');
+  assert.ok(r.url.endsWith('token=novo'));
+  assert.equal(r.health, null);
+  assert.equal(r.health_at, null);
+});

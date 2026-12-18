@@ -222,7 +222,10 @@ async function stepParse(env, job) {
     } else if (old.hash !== e.hash) {
       stats.changed++;
       stmts.push(env.DB.prepare(`UPDATE channels SET name = ?, tvg_id = ?, tvg_name = ?, logo = ?, group_title = ?, category_id = ?, country = ?, language = ?, url = ?,
-        user_agent = ?, referrer = ?, attrs = ?, tags = ?, hash = ?, missing = 0, updated_at = datetime('now') WHERE id = ?`).bind(...vals, old.id));
+        user_agent = ?, referrer = ?, attrs = ?, tags = ?, hash = ?, missing = 0, updated_at = datetime('now'),
+        health = CASE WHEN url IS ? THEN health END, health_at = CASE WHEN url IS ? THEN health_at END,
+        health_detail = CASE WHEN url IS ? THEN health_detail END, health_404 = CASE WHEN url IS ? THEN health_404 ELSE 0 END
+        WHERE id = ?`).bind(...vals, e.url, e.url, e.url, e.url, old.id)); // link novo: a saúde antiga não vale mais
     } else if (old.missing) {
       stmts.push(env.DB.prepare("UPDATE channels SET missing = 0, updated_at = datetime('now') WHERE id = ?").bind(old.id));
     }
