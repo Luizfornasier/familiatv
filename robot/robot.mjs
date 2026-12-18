@@ -11,7 +11,7 @@ import { gunzipSync } from 'node:zlib';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import config from './config.mjs';
-import { loadFontes, writeFontesStatus } from './fontes.mjs';
+import { loadFontes, writeFontesStatus, failureReason } from './fontes.mjs';
 import {
   UA, decodeSubtitle, first, getJSON, http, log, norm, parseSubtitle, pool,
   sleep, splitEpisode, stripHtml, subtitleLang, toVTT,
@@ -194,6 +194,16 @@ async function buildLive(state, fontes, status) {
   }
   status.m3u = m3uStatus;
 
+  // links trocados pelo administrador (passam pelo mesmo teste)
+  const channelErrors = {};
+  for (const [id, adj] of Object.entries(fontes.channels)) {
+    if (!adj.url) continue;
+    const c = chosen.get(id) || extraChannels.get(id);
+    if (!c) { channelErrors[id] = isPayTv(id) ? 'canal de TV por assinatura' : 'canal não existe mais nas listas'; continue; }
+    const yt = youtubeEmbed(adj.url);
+    pushStream(id, { url: yt || adj.url, quality: null, labels: [], title: c.name, youtube: !!yt }, 'admin');
+  }
+
   // tira links repetidos no mesmo canal
   const seen = new Set();
   const unique = candidates.filter((c) => { const k = `${c.chId}|${c.s.url}`; if (seen.has(k)) return false; seen.add(k); return true; });
@@ -227,11 +237,13 @@ async function buildLive(state, fontes, status) {
   }
 
   const out = new Map();
+  const lastFail = new Map(); // canal -> primeira falha vista (para o registro do administrador)
   for (const { chId, s, source } of unique) {
     const r = state.tests[s.url] || null; // null = ainda não testado
     if (r) {
       const geo = (s.labels || []).some((l) => /geo/i.test(l));
       const likelyGeo = r.status === 403 || r.status === 451 || (geo && r.status !== 404);
+      if (!r.ok && !lastFail.has(chId)) lastFail.set(chId, { reason: likelyGeo ? 'geo' : failureReason(r), status: r.status, url: s.url, at: r.at, source });
       if (!r.ok && !likelyGeo) continue;
     }
     const needsHeaders = !!(s.referrer || s.user_agent);
@@ -279,7 +291,7 @@ async function buildLive(state, fontes, status) {
     }
   }
 
-  const rankStream = (x) => (x.web ? 0 : 4) + (x.verified ? 0 : x.verified === null ? 1 : 2) + (x.type === 'youtube' ? 1 : 0);
+  const rankStream = (x) => (x.web ? 0 : 4) + (x.verified ? 0 : x.verified === null ? 1 : 2) + (x.type === 'youtube' ? 1 : 0) - (x.source === 'admin' ? 0.5 : 0);
   const qNum = (q) => parseInt(String(q || '').replace(/\D/g, ''), 10) || 0;
   const list = [...out.values()];
   for (const ch of list) {
@@ -291,7 +303,24 @@ async function buildLive(state, fontes, status) {
     if (ch.streams.some((s) => s.official)) ch.official = true;
     if (CHANNEL_KIDS(ch)) ch.kids = true;
     if (speaksPt.has(ch.id) || /portugu|brasil|brazil/i.test(ch.name)) ch.pt = true;
+    // nenhum link bom (nem por testar): fica oculto para a família, a não ser que o administrador mande mostrar
+    if ((fontes.channels[ch.id] || {}).show) ch.forceShow = true;
+    else if (!ch.streams.some((x) => x.verified !== false)) ch.hidden = true;
   }
+
+  // registro de falhas: canais ocultos e canais que sumiram porque nenhum link respondeu
+  const falhas = [];
+  for (const [chId, f] of lastFail) {
+    const ch = out.get(chId);
+    if (ch && !ch.hidden) continue;
+    const c = ch || chosen.get(chId) || extraChannels.get(chId);
+    falhas.push({ id: chId, name: c.name, country: c.country || null, pt: !!(speaksPt.has(chId) || /portugu|brasil|brazil/i.test(c.name)) || undefined,
+      reason: f.reason, status: f.status, url: f.url, at: f.at, inCatalog: !!ch, admin: f.source === 'admin' || undefined });
+  }
+  falhas.sort((a, b) => a.name.localeCompare(b.name, 'pt-BR'));
+  status.falhas = falhas;
+  status.channelErrors = channelErrors;
+  log(`TV ao vivo: ${list.filter((c) => c.hidden).length} canais ocultos por falha, ${falhas.length} no registro de falhas.`);
   list.sort((a, b) => a.name.localeCompare(b.name, 'pt-BR'));
 
   const used = new Set(list.flatMap((c) => c.categories));

@@ -46,3 +46,16 @@ test('loadFontes com JSON quebrado cai no padrão e avisa', async () => {
   assert.equal(f.fromFile, false);
   assert.match(f.error, /fontes\.json/);
 });
+
+import { failureReason } from '../robot/fontes.mjs';
+
+test('failureReason traduz o resultado do teste', () => {
+  assert.equal(failureReason({ status: -1, ok: false }), 'timeout');
+  assert.equal(failureReason({ status: 0, ok: false }), 'timeout');
+  assert.equal(failureReason({ status: 403, ok: false }), 'geo');
+  assert.equal(failureReason({ status: 451, ok: false }), 'geo');
+  assert.equal(failureReason({ status: 404, ok: false }), 'gone');
+  assert.equal(failureReason({ status: 410, ok: false }), 'gone');
+  assert.equal(failureReason({ status: 200, ok: false }), 'notStream');
+  assert.equal(failureReason({ status: 500, ok: false }), 'http');
+});

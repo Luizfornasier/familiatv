@@ -68,3 +68,13 @@ export async function writeFontesStatus(outDir, part) {
   await writeFile(file, JSON.stringify(next));
   return next;
 }
+
+/** Motivo de falha a partir do teste do link: timeout | geo | gone | notStream | http */
+export function failureReason(t) {
+  const st = t && t.status;
+  if (!st || st < 0) return 'timeout';
+  if (st === 403 || st === 451) return 'geo';
+  if (st === 404 || st === 410) return 'gone';
+  if (st >= 200 && st < 300) return 'notStream';
+  return 'http';
+}
